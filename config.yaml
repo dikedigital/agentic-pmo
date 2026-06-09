@@ -1,0 +1,32 @@
+# Per-client configuration. Config only. No client data. No personal data. No secrets.
+
+client_key: TEMPLATE             # internal short name, no client PII
+skill_version: v0.0.0            # pinned tag from the full repo
+
+adapters:
+  source:
+    type: granola                # transcript source
+  storage:
+    type: google_drive           # where client records and outputs live
+    root_path: "PMO-Workflow/"    # path inside the client's own storage
+  tasks:
+    type: asana                  # task surface. swap per client, for example jira or monday
+    workspace: ""                # id or name
+    project: ""
+
+# Pointers to data held in the client's own storage. Never inline the content here.
+roster_location: "client storage: PMO-Workflow/config/roster.md"
+workstreams_location: "client storage: PMO-Workflow/config/workstreams.md"
+
+governance:
+  reviewer_role: "PM or account lead"
+  route_to_review:
+    - client_commitment
+    - red_risk
+    - low_confidence
+
+authorization:
+  granted: false
+  reference: ""                  # link to the written approval, not the text
+
+data_boundary: "All client records and personal data live in client storage. This repo holds config only."

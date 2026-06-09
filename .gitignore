@@ -1,0 +1,18 @@
+# Client data — never commit
+clients/*/records/
+clients/*/transcripts/
+clients/*/outputs/
+*.transcript
+*.json.client
+
+# Credentials and secrets
+.env
+*.token
+*.key
+
+# OS
+.DS_Store
+
+# Private sections committed only in full private repo
+analytics/
+extensions/
