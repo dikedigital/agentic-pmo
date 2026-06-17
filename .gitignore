@@ -1,18 +1,21 @@
-# Client data — never commit
-clients/*/records/
-clients/*/transcripts/
-clients/*/outputs/
-*.transcript
-*.json.client
-
-# Credentials and secrets
+# secrets and credentials
 .env
-*.token
+.env.*
 *.key
+*.pem
+credentials.json
+token.json
 
-# OS
+# client data must never live here
+clients/**/data/
+**/records/
+**/transcripts/
+*.transcript
+*.client.json
+
+# local and editor
 .DS_Store
-
-# Private sections committed only in full private repo
-analytics/
-extensions/
+node_modules/
+__pycache__/
+.venv/
+*.log
