@@ -31,6 +31,8 @@ Three tiers.
 
 Meeting type sets a floor. Internal standups and client meetings floor at standard. Account and sales meetings floor at confidential. Corporate meetings floor at restricted. Content raises a record above the floor. Automation only raises. Lowering a label is a reviewer action, logged. The full floor table and the escalation signals live in the canonical schema.
 
+Workstream sets a second floor. A meeting belongs to a workstream, and each workstream carries a minimum classification. A standup in a financial or executive workstream floors at restricted even though a standup would otherwise floor at standard. The effective floor is the higher of the meeting-type floor and the workstream floor. Content then raises from there. The per-client workstream floor table lives in the implementation config and in the client roster, never in this repo, because the workstream names belong to the client. Each workstream also names the operator tier allowed to run it, so the floor and the operator identity are set together.
+
 ## Access control
 
 The model assigns the label. The storage platform enforces the access. Both must match.

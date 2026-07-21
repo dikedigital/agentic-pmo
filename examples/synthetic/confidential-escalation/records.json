@@ -1,0 +1,24 @@
+{
+  "meeting_id": "a1b2c3d4-0005-4a1a-9c2b-000000000005",
+  "records": [
+    {
+      "record_id": "rsk-001",
+      "record_type": "risk",
+      "source_meeting_id": "a1b2c3d4-0005-4a1a-9c2b-000000000005",
+      "meeting_type": "internal_standup",
+      "sensitivity": "confidential",
+      "audience": "sales",
+      "source_quote": "No new purchases observed on the shop page; the partner program is not actively advertised or finding partners yet.",
+      "confidence": "high",
+      "review_status": "needs_review",
+      "extracted_at": "2026-06-23T15:10:00Z",
+      "description": "Pipeline health risk: the partner program is not actively advertised, leading to no new purchases on the shop page.",
+      "category": "operational",
+      "likelihood": "high",
+      "impact": "medium",
+      "owner": null,
+      "mitigation": null
+    }
+  ],
+  "extraction_notes": "Escalated to confidential because of an explicit pipeline / sales-health signal ('No new purchases observed'). A record like this starts at the standard tech floor but content escalates it to confidential, audience sales. It never auto-accepts and its reach is limited to the sales function and leadership. This example shows the escalation mechanism only; the content is fully synthetic."
+}

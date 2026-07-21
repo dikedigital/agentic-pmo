@@ -19,3 +19,9 @@ node_modules/
 __pycache__/
 .venv/
 *.log
+
+# raw client files staged for anonymization — never commit
+_incoming/
+
+# local machine settings (contains local paths)
+.claude/settings.local.json
