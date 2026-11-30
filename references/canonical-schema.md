@@ -1,8 +1,18 @@
-# Canonical PM record model (v0.2)
+# Canonical PM record model (v0.3)
 
-Tool-independent data model for AI-assisted PM extraction. The model stays constant across clients and tools. Source tools and output surfaces change. The model does not.
+Tool-independent data model for AI-assisted PM extraction. v0.3 retains the governed record envelope, adds assumptions, and stores one meeting in structured Markdown. See [single-file format](single-file-format.md) for the authoritative container, rendering, review fingerprints, and validation commands. Local profiles may explicitly override meeting types, starting floors, audience and roster source.
 
-This document is complete on its own. It restates every field, including the parts carried from v0.1, so no reader needs an older version.
+The fields below define the record model; single-file-format.md defines its v0.3 storage contract. Legacy JSON examples below illustrate envelope fields only and are not the new output format.
+
+## Changes in v0.3
+
+- One `.md` per meeting: canonical YAML front matter and generated summary/tables/audit. No sidecar JSON.
+- New record type `assumption`: required `statement` and `validation_status` (pending, validated, rejected); nullable `validation_owner` and `validation_date`; `validation_evidence` required for validated/rejected premises.
+- Explicit `inferred` and `client_commitment` booleans on every record. Only assumptions may be inferred; they require low confidence and human review.
+- Tool-maintained `content_sha256`; reviewed records also require `reviewed_by`, `reviewed_at`, `review_evidence`, and `reviewed_content_sha256`. Reviewers differ from the extraction operator.
+- Optional `depends_on` links reference existing record IDs without cycles. IDs persist across updates.
+- Material updates preserve previous record snapshots in `history` and invalidate approval. History participates in whole-file sensitivity.
+- Summary/notes contain supporting `record_ids`; generated tables must match the canonical data.
 
 ## What changed in v0.2
 
@@ -19,8 +29,8 @@ Every extracted record shares these fields.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | record_id | string | yes | Stable identifier for the record |
-| record_type | enum | yes | action, risk, decision, dependency, status |
-| source_meeting_id | string | yes | Granola meeting id for the source transcript |
+| record_type | enum | yes | action, risk, decision, assumption, dependency, status |
+| source_meeting_id | string | yes | Stable source id returned by the transcript adapter/reader |
 | meeting_type | enum | yes | internal_standup, client_meeting, account_meeting, sales_meeting, corporate_meeting |
 | sensitivity | enum | yes | standard, confidential, restricted |
 | audience | enum | yes | internal, account, sales, leadership, allowlist |
@@ -159,7 +169,7 @@ Sensitivity sets a hard review floor. Confidence refines within a tier.
 
 ## Storage placement
 
-Records live in a location whose membership matches the tier. Google Drive inherits sharing downward, so a more private tier needs a separate top-level location, not a subfolder of a shared parent.
+The complete meeting file lives in a location whose membership matches its most restrictive included record or history snapshot. Do not hide sensitive YAML behind a filtered body. Google Drive inherits sharing downward, so a more private tier needs a separate top-level location, not a subfolder of a shared parent.
 
 | Sensitivity | Location |
 |---|---|
@@ -167,11 +177,11 @@ Records live in a location whose membership matches the tier. Google Drive inher
 | confidential | A function-scoped Shared Drive, open to that function and leadership |
 | restricted | AgenticOps-Restricted Shared Drive, open to leadership or the allowlist only |
 
-File name pattern: {yyyy-mm-dd}-{meeting-title-kebab}.json. The source_meeting_id field preserves the Granola id for traceability.
+File name pattern: {yyyy-mm-dd}-{meeting-title-kebab}.md. The source metadata preserves adapter identity, file path and hash. One file is generated per meeting; separate status reports are optional requests.
 
 The repository never holds client records or personal data. Only synthetic examples belong in a repository.
 
-## Example extraction output
+## Legacy v0.2 JSON illustration (not new output)
 
 ```json
 {

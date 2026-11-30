@@ -1,0 +1,10 @@
+Demo sync
+Date: 2026-01-05
+Meeting type: internal_standup
+Participants: Alex Morgan, Blair Chen, Casey Rivera
+Alex Morgan: I will verify the package before January 8.
+Blair Chen: We decided to deploy audit mode first.
+Casey Rivera: The vendor may delay token access.
+Alex Morgan: We assume the sandbox mirrors production; I will validate that.
+Blair Chen: Package verification depends on token access.
+Casey Rivera: Delivery is amber until access arrives.

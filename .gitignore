@@ -25,3 +25,8 @@ _incoming/
 
 # local machine settings (contains local paths)
 .claude/settings.local.json
+
+# local tooling and installation evidence
+.tools/
+*.local.json
+.agents/

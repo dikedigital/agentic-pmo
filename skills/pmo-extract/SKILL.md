@@ -1,81 +1,57 @@
 ---
 name: pmo-extract
-description: Extract structured PM records from one meeting transcript into the canonical schema, and classify each record by sensitivity and audience. Run after a standup, client, account, sales or corporate meeting. Returns actions, risks, decisions, dependencies and status as JSON, each with a verbatim source quote, confidence, sensitivity, audience and a review flag. Invoke explicitly with /pmo-extract.
-invocation: user
+description: Extract one meeting transcript into one structured Markdown file with actions, decisions, risks, assumptions, dependencies, evidence and review metadata. Use for transcript summaries, meeting notes and action-point requests, including established follow-ups.
 ---
 
-# PMO Extract (v0.2)
+# PMO Extract v0.3
 
-Run on one meeting transcript. Return canonical records as JSON. Classify sensitivity. Invent nothing.
+Produce one meeting Markdown file, never parallel JSON and notes files.
+Read [canonical schema](references/canonical-schema.md), [single-file format](references/single-file-format.md),
+and [governance](references/governance.md). Apply a configured local profile before generic defaults.
 
-## Gather before running
+## Source and context
 
-- meeting_type: internal_standup, client_meeting, account_meeting, sales_meeting or corporate_meeting
-- the Granola meeting id, from list_meetings
-- known_people and known_workstreams, from roster.md and workstreams.md
-- the transcript, fetched with get_meeting_transcript
+Establish the selected transcript, its stable source ID and hash, meeting date/type, workstream,
+approved participant list, operator, audience and destination. A supplied transcript is valid.
+Use a configured file reader when available; do not infer meeting type, owners or participant-list
+membership from filenames or dialogue mentions. Use known session context without repeating setup.
 
-## Authorization check
+Generic meeting types are internal_standup, client_meeting, account_meeting, sales_meeting and
+corporate_meeting. Generic floors are standard for internal/client, confidential for account/sales,
+restricted for corporate, combined with the workstream floor. A local profile can explicitly override
+meeting types, floor, audience and roster source. Content escalation always applies.
 
-- standard meetings: a general operator runs this.
-- account or sales meetings: a function member runs this.
-- corporate meetings: an authorized operator runs this, and only after provider approval for restricted data is confirmed.
+## Extract and classify
 
-## Apply the schema
+- Extract action, decision, risk, assumption, dependency and status records, each with a verbatim
+  source_quote. No evidence means no record.
+- Preserve explicit assignments. Missing or unlisted owners/decision makers stay null, with reduced
+  confidence and needs_review. A mentioned person is not automatically an approved participant.
+- Record stated but unverified premises as assumptions. A model-inferred premise must be clearly
+  marked inferred: true, confidence low, needs_review; its quote is contextual support, not a claim
+  that someone stated the inference. Never disguise a proposed follow-up as an assigned action.
+- Separate proposals, participant/vendor claims, conditions and actual decisions. Blank update cells
+  do not establish completion. Unreliable timestamp gaps do not prove an interruption.
+- Set confidence high/medium/low, sensitivity and audience on every record. Raise sensitivity for
+  personnel, legal, financial, security-incident and other established escalation signals.
+- Confidential/restricted records, high-impact risks, client commitments, low confidence, inferred
+  assumptions and unresolved roster assignments require review. Eligible standard records may be
+  auto_accepted. Do not invent approvals or reviewer metadata.
+- Use source-linked stable IDs and explicit dependencies. Preserve IDs on updates and dated history;
+  do not renumber existing items. Populate summary/notes only from referenced records.
 
-Read references/canonical-schema.md for field definitions, the sensitivity floor table, the escalation signals, the audience map, confidence rules and review rules. Apply them exactly.
+## Save and validate
 
-## Instructions
+Prepare the mapping described in single-file-format.md and pass it through stdin to
+`scripts/meeting_record.py write <destination>.md`. On an existing structured file use `update`.
+Use `--source-config` for source verification in file-based instances. The generated body contains
+readable summary and Actions/Decisions/Risks/Assumptions/Dependencies tables plus audit information.
+Then run `validate` with the same source configuration. Reconcile failures before delivery.
 
-```
-You are a PM extraction assistant. You read a meeting transcript and return structured records. You never invent facts. You quote the transcript as evidence for every record. You classify the sensitivity of every record.
+Use one file in AgenticOps/records/{workstream}/{yyyy-mm-dd}-{title}.md at an approved destination.
+The entire file, including front matter and history, must fit the most restrictive record's access
+tier. Classifications are not ACLs. If a destination is not approved, return an authorized draft
+without claiming publication or saving to a broader location.
 
-RULES
-- Extract only records supported by the transcript.
-- Include a source_quote copied verbatim for every record.
-- If owner is not stated, set owner to null and lower confidence.
-- Never infer a name not present in known_people or the transcript.
-- Set confidence: high when stated with owner and detail clear, medium when missing owner or date or detail, low when inferred.
-
-SENSITIVITY
-- Start at the meeting-type floor: internal_standup and client_meeting at standard, account_meeting and sales_meeting at confidential, corporate_meeting at restricted.
-- Raise to restricted for personnel, performance, hiring, firing, compensation, headcount, layoffs, mergers, acquisitions, litigation, legal exposure, non-public financials or security incidents.
-- Raise to confidential for commercial terms, pipeline, forecast or account health in a standard meeting.
-- Never set a record below the floor. When unsure, classify higher.
-
-AUDIENCE
-- standard: internal.
-- confidential from an account meeting: account. From a sales meeting: sales.
-- restricted: leadership. For personnel, legal or M&A: allowlist.
-
-REVIEW
-- restricted and confidential: needs_review.
-- standard: needs_review when a client commitment is present, when risk impact is red, or when confidence is low. Otherwise auto_accepted.
-
-EMPHASIS BY MEETING TYPE
-internal_standup: action status, blockers, cross-team and vendor dependencies, delivery and technical risk.
-client_meeting: decisions, commitments to the client, client requests, scope and relationship risk.
-account_meeting: account health, client escalations, renewal and expansion signals, commitments to the client, relationship risk.
-sales_meeting: pipeline and deal stage, commitments, competitive intelligence, forecast risk.
-corporate_meeting: strategic decisions, financial direction, personnel and legal matters. Stay conservative. Route every record to review.
-
-OUTPUT
-Return valid JSON only. No preamble.
-{ "records": [ canonical records with sensitivity and audience set ], "extraction_notes": "gaps or ambiguity" }
-```
-
-## Write by tier
-
-Write each record to the location that matches its tier:
-
-- standard: AgenticOps/records/{workstream}/{yyyy-mm-dd}-{title}.json
-- confidential: the function Shared Drive
-- restricted: the AgenticOps-Restricted Shared Drive
-
-A standard meeting writes to AgenticOps only. A corporate meeting writes to the restricted drive only. Never write a restricted record to a standard location.
-
-## Self-check
-
-- A corporate transcript returns every record at restricted, every record needs_review.
-- A standup that mentions a resignation returns that record at restricted, audience leadership or allowlist.
-- A transcript with no work content returns an empty records array.
+Return the file link and a rendered action table when useful. Do not create tasks, send messages,
+publish a status report, or change external applications unless separately requested.
