@@ -1,6 +1,15 @@
-# Governance (v0.2)
+# Governance (v0.3)
 
-Policy for the lightweight governed AI-assisted PM workflow. This document holds the rules. The companion SOP holds the step-by-step procedure. This document is complete on its own.
+Policy for the governed AI-assisted PM workflow. This document holds the rules; the SOP gives the procedure. The v0.3 single-file contract is in [single-file-format.md](single-file-format.md).
+
+## v0.3 storage and review amendment
+
+- Save one structured Markdown file per meeting, not JSON plus notes. YAML front matter is canonical; tables and summaries are generated from it.
+- The entire file (including YAML, notes and history) must fit its most restrictive content and authorized audience. Storage permission claims need evidence; classification labels alone never grant access.
+- Preserve the original envelope, quotes and review gates. Add assumptions with validation status and explicit inference flags. Inferred assumptions require low confidence and review; never present them as participant statements.
+- Changes preserve record IDs and evidence/history; changed material invalidates approval and returns the artifact to draft. Independent human approvals must match the material fingerprint and include real approval evidence.
+- A meeting file is a complete source artifact. Audience-scoped status reports are separately requested projections of eligible records, never an automatic second output.
+- Local approved profiles override only the documented meeting-type/floor/audience/roster settings. All other governance continues to apply.
 
 ## What changed in v0.2
 
@@ -52,7 +61,7 @@ Google Drive inherits sharing downward. A subfolder of a team-shared folder reac
 - confidential: a function-scoped Shared Drive, open to that function and leadership.
 - restricted: AgenticOps-Restricted Shared Drive, open to leadership or the allowlist only.
 
-The agent writes each record to the location that matches its tier. Drive membership stops the wrong reader. The workflow never relies on the model to block access.
+The agent writes the complete meeting file to the location matching its most restrictive included content and audience. Drive membership stops the wrong reader. The workflow never relies on a filtered body or the model to block access.
 
 ## Separation of duties
 

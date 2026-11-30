@@ -1,4 +1,18 @@
-# Standard Operating Procedure (v0.2)
+# Standard Operating Procedure (v0.3)
+
+## Current single-file procedure
+
+This v0.3 procedure replaces the JSON-output and per-record storage steps in the historical adapter walkthrough below. Its Granola/Drive steps are optional adapter examples; a configured local file source and local management profile take precedence.
+
+1. Establish authorized source, meeting type, workstream, explicit participant roster, operator, audience and destination. Read through the configured transcript adapter; retain source ID/path/hash and exact participant-list evidence.
+2. Extract canonical actions, decisions, risks, assumptions, dependencies and status. Apply classification, confidence and review gates without invented assignments or approvals.
+3. Build the mapping in single-file-format.md and pipe it to `scripts/meeting_record.py write <approved-path>.md --source-config <config>` for a local source. The renderer writes the canonical front matter and readable tables into one file, atomically. Do not save an intermediate JSON file.
+4. Run `validate` with the same source configuration to check evidence, schema and table consistency. Unknown owners/dates remain null; the body renders TBD.
+5. Independently review flagged records. Record actual reviewer/time/approval evidence and the matching content fingerprint. Pipe the revised mapping to `update` on the same file, preserving history. Do not claim review from a draft label.
+6. Reconcile user table edits into the canonical mapping before regenerating. Never overwrite one representation independently of the other. Changes invalidate prior approval.
+7. Only when requested, use pmo-status and the `eligible` reader to produce a separate audience-scoped report with an audit footer. Do not create that extra file for every transcript.
+
+See single-file-format.md for commands, dependencies, update semantics, limitations and legacy handling.
 
 ## 1. SOP title
 
@@ -73,7 +87,7 @@ The agent will:
 4. Set confidence, sensitivity and audience on every record, applying the floor and the escalation signals.
 5. Set review_status. Confidential and restricted records always route to review.
 6. Write each record to the location that matches its tier:
-   - standard records to AgenticOps/records/{workstream}/{yyyy-mm-dd}-{title}.json
+   - the complete meeting file to AgenticOps/records/{workstream}/{yyyy-mm-dd}-{title}.md when all content fits the standard destination
    - confidential records to the function Shared Drive
    - restricted records to the AgenticOps-Restricted Shared Drive
 

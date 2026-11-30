@@ -1,53 +1,41 @@
 ---
 name: pmo-status
-description: Write a concise PM status summary from reviewed canonical records, scoped to one audience. Run weekly after records are reviewed. Includes only records the audience reads, never paraphrases a withheld record, and replaces names with roles in restricted items. Invoke explicitly with /pmo-status.
-invocation: user
+description: Produce an audience-scoped PM status report from eligible structured Markdown meeting records. Use for requested status reports and reviewed-record rollups; do not generate a second file for each transcript by default.
 ---
 
-# PMO Status (v0.2)
+# PMO Status v0.3
 
-Write a status summary scoped to one audience. Use only the records the audience reads.
+Read [single-file format](references/single-file-format.md) and [governance](references/governance.md).
+Apply the configured local profile before generic defaults.
 
-## Gather before running
+## Input
 
-- workstream and reporting period
-- reviewer_name
-- audience: internal, account, sales, leadership or allowlist
-- the reviewed records for the period, from the locations the audience reads
+Establish workstream, reporting period, audience, reviewer and an approved output destination.
+Read canonical front matter with `scripts/meeting_record.py eligible <meeting.md> --audience <audience>`,
+using --from-date/--to-date when applicable. Validate source evidence with --source-config for local files.
+Filter workstream before including results. Do not scrape prose tables or accept legacy JSON/plain
+notes as v0.3 without explicit conversion, classification and evidence validation.
 
-## Instructions
+## Eligibility
 
-```
-You write a concise PM status summary from structured records, scoped to one audience. You use only the records the audience reads. You add no outside information.
+- Include only the exact authorized audience and records that are reviewed or validly auto_accepted.
+- Never treat a named allowlist as generic leadership access or infer management mappings for legacy data.
+- Exclude pending review, unsupported meeting types, out-of-period/workstream items and their history.
+- Do not quote, paraphrase or hint at excluded content. Do not fetch inaccessible data merely to count it.
+  Report unavailable withheld counts as unknown.
+- Never mark records reviewed on a human's behalf. Verify approvals match the current fingerprint.
+- For eligible restricted narrative use stated roles rather than names; use a neutral reference when
+  a role is not known. The complete source file still requires appropriate access.
 
-ACCESS FILTER
-- leadership and allowlist: read every record.
-- account: read records with audience internal or account.
-- sales: read records with audience internal or sales.
-- internal: read records with audience internal only.
-- Drop every record the audience does not read. Never paraphrase a dropped record. Never hint at its content.
+## Report
 
-RULES
-- Lead with health: green, amber or red, with one sentence drawn from the included records.
-- List open actions with owner and due date. Mark a missing owner or date as TBD.
-- List open risks by category with impact.
-- List unresolved dependencies and decisions in the period.
-- Keep the narrative to three sentences.
-- Add no progress absent from the included records.
-- For any restricted record shown to leadership or allowlist, replace personal names with roles.
-- End with the audit footer.
+Lead with health supported by eligible status/risk evidence; if it cannot be determined, say unknown.
+Use sections Health, Decisions, Actions, Risks, Assumptions, Dependencies, Audit. Include only relevant
+nonempty sections. Keep narrative concise; unknown owners/dates render TBD.
+Deduplicate recurring work by stable record ID without silently overwriting evidence; use dated
+observations and flag conflicting updates for review.
 
-OUTPUT
-Markdown with sections: Health, Decisions, Actions, Risks, Dependencies, Audit.
-
-AUDIT FOOTER
-Source meetings: [ids]
-Generated: [timestamp]
-Reviewed by: [reviewer_name]
-Audience: [audience]
-Records: [n included], withheld above tier: [n]
-```
-
-## Save
-
-Save the summary to the location that matches its audience. An internal summary goes to AgenticOps/status/{workstream}/. A function or leadership summary goes to the matching permissioned drive. Keep the audit footer intact. Never send a summary to a wider audience than its scope.
+End with source meeting IDs, generation timestamp, actual reviewer(s), audience, included count and
+withheld count (or unknown). Do not invent reviewer names. Save only if a separate status report was
+requested and the destination is approved. Use the reviewed meeting records directly; no intermediate
+JSON export is needed. This step grants no distribution permission.
