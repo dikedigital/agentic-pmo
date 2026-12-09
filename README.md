@@ -5,7 +5,7 @@ Current version: **0.3.0**. See [changes](CHANGELOG.md).
 Meeting extraction now produces **one structured Markdown file**: canonical YAML front matter plus
 generated Actions, Decisions, Risks, Assumptions, Dependencies and evidence/review tables.
 There is no JSON sidecar. See the [single-file format](references/single-file-format.md) and
-[Codex setup](docs/codex-install.md). Install `requirements.txt` for the Python reader/renderer/validator.
+[file source](docs/file-source.md). Install `requirements.txt` for the Python reader/renderer/validator.
 The source records remain authoritative, approvals are invalidated on material edits, and separately
 requested status reports consume eligible structured records rather than parsing narrative tables.
 
