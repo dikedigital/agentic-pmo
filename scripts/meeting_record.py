@@ -236,7 +236,7 @@ def validate(data, source_config=None, check_seals=True, floors=None):
             require(record.get("status") in {"open", "in_progress", "blocked", "done"}, prefix + "Invalid action status")
         if kind == "risk":
             require(record.get("category") in {"delivery", "scope", "resource", "client", "technical", "operational"}, prefix + "Invalid risk category")
-            for field in ("likelihood", "impact"):
+            for field in ("likelihood", "impact", "detectability"):
                 require(record.get(field) is None or record[field] in {"high", "medium", "low"}, prefix + f"Invalid {field}")
         if kind == "assumption":
             require(record.get("validation_status") in {"pending", "validated", "rejected"}, prefix + "Invalid assumption status")
@@ -355,6 +355,9 @@ def render_body(data):
         lines += [""]
     for heading, kind, columns in TABLES:
         rows = [r for r in records if r["record_type"] == kind]
+        if kind == "risk" and any(r.get("detectability") for r in rows):
+            # Added only when used, so documents written before v0.3.3 still render identically.
+            columns = columns + [("Detectability", "detectability")]
         lines += [f"## {heading}", ""]
         if not rows:
             lines += ["None identified.", ""]
@@ -488,6 +491,33 @@ def attention(records, meeting_day, as_of, stale_days=STALE_DAYS):
     return {"as_of": as_of, "stale_days": stale_days, "items": items, "counts": dict(sorted(counts.items()))}
 
 
+LEVEL = {"low": 1, "medium": 2, "high": 3}
+# Detectability is how early a failure would be noticed. Hard-to-detect risks score worse.
+DETECT_FACTOR = {"high": 1, "medium": 2, "low": 3}
+
+
+def risk_priority(records):
+    """Pre-mortem style priority: likelihood x impact x detection difficulty (1 to 27).
+
+    Derived on read, never stored. A risk missing any of the three inputs is reported as
+    unscored with the missing fields. Nothing is estimated or defaulted.
+    """
+    scored, unscored = [], []
+    for record in records:
+        if record["record_type"] != "risk":
+            continue
+        fields = {k: record.get(k) for k in ("likelihood", "impact", "detectability")}
+        missing = [k for k, v in fields.items() if v is None]
+        if missing:
+            unscored.append({"record_id": record["record_id"], "missing": missing})
+            continue
+        score = LEVEL[fields["likelihood"]] * LEVEL[fields["impact"]] * DETECT_FACTOR[fields["detectability"]]
+        scored.append({"record_id": record["record_id"], "score": score, **fields})
+    scored.sort(key=lambda item: (-item["score"], item["record_id"]))
+    unscored.sort(key=lambda item: item["record_id"])
+    return {"scored": scored, "unscored": unscored}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("write", "update", "render", "validate", "eligible"))
@@ -547,7 +577,8 @@ def main():
             day = data["meeting"]["date"]
             if (args.from_date and day < args.from_date) or (args.to_date and day > args.to_date) or day > as_of:
                 selected = []
-            result = {"records": selected, "attention": attention(selected, day, as_of, args.stale_days), "audit": {"source_meetings": sorted({r["source_meeting_id"] for r in selected}),
+            result = {"records": selected, "attention": attention(selected, day, as_of, args.stale_days),
+                      "risk_priority": risk_priority(selected), "audit": {"source_meetings": sorted({r["source_meeting_id"] for r in selected}),
                       "generated_at": now(), "audience": args.audience, "included_count": len(selected),
                       "withheld_count": len(data["records"]) - len(selected)}}
         else:

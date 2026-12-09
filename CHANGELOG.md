@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3
+
+- Risks gain an optional `detectability` (how early a failure would be noticed). `eligible` returns a `risk_priority` block: likelihood x impact x detection difficulty (1 to 27), derived on read and never stored. A risk missing any input is listed as unscored; nothing is estimated. The Risks table shows a Detectability column only when used, so older documents render and validate unchanged.
+- Skills declare narrow `allowed-tools` pre-approvals: read-only helper subcommands only. `write`, `update`, `render`, file writes and every connector tool still prompt, so the destination is confirmed by a person. `allowed-tools` is a pre-approval, not a restriction; hard limits belong in `permissions.deny` (see docs/tool-limits.md).
+- `tests/test_skills.py` guards the pre-approvals and the `invocation` flags against regression.
+- Idea adapted from an external PM toolkit's pre-mortem scoring and per-command tool lists, with the weaknesses of both addressed.
+
 ## 0.3.2
 
 - `eligible` returns an `attention` block: blocked, overdue, stale, pending-validation and open-dependency items with `age_days`, computed deterministically from meeting dates (`--as-of`, `--stale-days`, default 14). It uses only records the audience may read.

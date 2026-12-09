@@ -118,6 +118,8 @@ excludes pending/ineligible records, and omits old history from its output. It r
 in memory/stdout. It never guesses legacy audience mappings.
 Apply period/workstream filtering and replace names with stated roles for eligible restricted narrative.
 
+`eligible` returns a `risk_priority` block for the risks the audience may read. Score = likelihood x impact x detection difficulty, with low=1, medium=2, high=3 for likelihood and impact, and detection difficulty 1 for high detectability, 2 for medium, 3 for low. The range is 1 to 27. A risk missing any of the three inputs is listed as `unscored` with the missing fields; nothing is estimated. The score is derived on read and never stored. The readable Risks table gains a Detectability column only when a risk uses the field, so documents written earlier render unchanged.
+
 `eligible` also returns an `attention` block (`--as-of` defaults to today in UTC; `--stale-days` defaults to 14).
 Meetings dated after `--as-of` are excluded. Each item has `record_id`, `record_type`, `age_days` (days from
 the meeting date to `--as-of`) and `reasons`: `blocked` (action), `overdue` (open action past `due_date`, or pending

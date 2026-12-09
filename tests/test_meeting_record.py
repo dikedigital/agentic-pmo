@@ -296,6 +296,56 @@ class MeetingRecordTests(unittest.TestCase):
         self.assertIn("stale", items["demo-001"]["reasons"])
         self.assertEqual(items["demo-001"]["age_days"], 5)
 
+    def risk(self, data, number, likelihood, impact, detectability):
+        risk = deepcopy(next(r for r in data["records"] if r["record_type"] == "risk"))
+        risk.update(record_id=f"demo-{number:03d}", likelihood=likelihood, impact=impact,
+                    detectability=detectability)
+        if impact == "high":  # high-impact risks can never be auto-accepted: model a real review
+            risk.update(review_status="reviewed", reviewed_by="independent-reviewer",
+                        reviewed_at="2026-01-06T09:00:00+00:00", review_evidence="Approved in review ticket DEMO-1")
+            risk["reviewed_content_sha256"] = mr.fingerprint(risk)
+        data["records"].append(risk)
+        return risk
+
+    def priority(self, data):
+        self.assertEqual(self.cli("write", data).returncode, 0)
+        result = self.cli("eligible", None, "--audience", "internal", "--as-of", "2026-01-06")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)["risk_priority"]
+
+    def test_risk_priority_scores_orders_and_never_guesses(self):
+        data = demo.document()  # demo-003 is medium/medium with no detectability
+        self.risk(data, 7, "high", "high", "low")      # 3 * 3 * 3 = 27, the maximum
+        self.risk(data, 8, "high", "high", "high")     # 3 * 3 * 1 = 9
+        self.risk(data, 9, "medium", "medium", "low")  # 2 * 2 * 3 = 12
+        self.risk(data, 10, "low", "low", "high")      # 1 * 1 * 1 = 1, the minimum
+        self.risk(data, 11, None, "high", "medium")    # missing likelihood
+        result = self.priority(data)
+        self.assertEqual([(i["record_id"], i["score"]) for i in result["scored"]],
+                         [("demo-007", 27), ("demo-009", 12), ("demo-008", 9), ("demo-010", 1)])
+        self.assertEqual(result["unscored"], [
+            {"record_id": "demo-003", "missing": ["detectability"]},
+            {"record_id": "demo-011", "missing": ["likelihood"]}])
+
+    def test_risk_priority_only_considers_records_the_reader_can_see(self):
+        data = demo.document()
+        hidden = self.risk(data, 7, "medium", "medium", "low")
+        hidden["review_status"] = "needs_review"
+        result = self.priority(data)
+        self.assertNotIn("demo-007", json.dumps(result))
+
+    def test_detectability_validated_and_rendered_only_when_used(self):
+        plain = mr.prepare(demo.document())
+        self.assertNotIn("Detectability", mr.render_body(plain))  # older documents render unchanged
+        used = demo.document()
+        self.risk(used, 7, "high", "high", "low")
+        self.assertEqual(self.cli("write", used).returncode, 0)
+        self.assertIn("Detectability", self.path.read_text(encoding="utf-8"))
+        self.assertEqual(self.cli("validate").returncode, 0)
+        bad = demo.document()
+        self.risk(bad, 7, "high", "high", "sometimes")
+        self.assertTrue(any("Invalid detectability" in e for e in mr.validate(mr.prepare(bad))))
+
     def test_inferred_assumption_cannot_be_high_confidence(self):
         data = deepcopy(self.data)
         data["records"][3].update(inferred=True, confidence="high", review_status="needs_review")

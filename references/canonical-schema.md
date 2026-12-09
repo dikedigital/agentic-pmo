@@ -62,6 +62,7 @@ Every extracted record shares these fields.
 | category | enum | yes | delivery, scope, resource, client, technical, operational |
 | likelihood | enum | no | high, medium, low |
 | impact | enum | no | high, medium, low |
+| detectability | enum | no | high, medium, low. How early the failure would be noticed. High means easy to spot early. Null unless the transcript supports it |
 | owner | string | no | Person tracking the risk |
 | mitigation | string | no | Proposed mitigation |
 

@@ -2,6 +2,12 @@
 name: pmo-status
 description: Write a concise PM status summary from reviewed canonical records, scoped to one audience. Run weekly after records are reviewed. Includes only records the audience reads, never paraphrases a withheld record, and replaces names with roles in restricted items. Invoke explicitly with /pmo-status.
 invocation: user
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
+  - Bash(python scripts/meeting_record.py eligible:*)
+  - Bash(python3 scripts/meeting_record.py eligible:*)
 ---
 
 # PMO Status (v0.3)
@@ -30,7 +36,7 @@ ACCESS FILTER
 RULES
 - Lead with health: green, amber or red, with one sentence drawn from the included records.
 - List open actions with owner and due date. Mark a missing owner or date as TBD.
-- List open risks by category with impact.
+- List open risks by category with impact. When the reader's `risk_priority.scored` is present, order the risks by its score (likelihood x impact x detection difficulty, 1 to 27, highest first) and show likelihood, impact and detectability. List `risk_priority.unscored` risks after them, marked unscored with the missing fields. Never estimate a missing value or compute a score yourself.
 - List unresolved dependencies and decisions in the period.
 - Keep the narrative to three sentences.
 - If the reader returns no eligible records, say so in one line and stop. Do not write an empty or generic digest, and do not hint at withheld records.
@@ -55,5 +61,7 @@ As of: [as_of date], stale after [stale_days] days
 ```
 
 ## Save
+
+Saving a summary is not pre-approved in this skill's `allowed-tools`. Confirm the destination before it is written. See docs/tool-limits.md.
 
 Save the summary to the location that matches its audience. An internal summary goes to AgenticOps/status/{workstream}/. A function or leadership summary goes to the matching permissioned drive. Keep the audit footer intact. Never send a summary to a wider audience than its scope.

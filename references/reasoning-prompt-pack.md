@@ -36,6 +36,7 @@ RULES
 - For every record, include a source_quote copied verbatim from the transcript.
 - If owner is not stated, set owner to null and lower confidence.
 - Never infer a name not present in known_people or the transcript.
+- Set risk likelihood, impact and detectability (high means the failure would be noticed early) only when the transcript supports each one. Otherwise null.
 - Record unverified premises as assumptions. A premise you infer yourself is inferred true, confidence low, needs_review.
 - Set client_commitment and inferred explicitly on every record.
 - Set confidence: high when stated explicitly with owner and detail clear, medium when stated but missing owner or date or detail, low when inferred.
