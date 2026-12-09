@@ -1,0 +1,223 @@
+"""Guards for the portal agent pack: it must not drift from the engine or the skills.
+
+The pack is prose for a model with no code execution. These tests pin the parts that
+can silently go wrong: the instruction size limit, enum and floor parity with the
+engine, the escalation signals, and the worked example (checked against the engine's
+own validator, renderer, aging and risk-priority code).
+"""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import file_source  # noqa: E402
+import meeting_record as mr  # noqa: E402
+
+PORTAL = ROOT / "portal"
+KNOWLEDGE = PORTAL / "knowledge"
+INSTRUCTIONS = PORTAL / "agent-instructions.md"
+# Custom-agent portals commonly cap instructions at 8000 characters. Keep headroom.
+INSTRUCTION_LIMIT = 7800
+EXAMPLE_AS_OF = "2026-03-20"
+
+
+def read(path):
+    return Path(path).read_text(encoding="utf-8")
+
+
+def fenced(text, language):
+    """Return the contents of every fenced block opened with the given language tag."""
+    return re.findall(r"^```" + language + r"\n(.*?)^```$", text, flags=re.S | re.M)
+
+
+def example_parts():
+    text = read(KNOWLEDGE / "06-worked-example.md")
+    transcript = fenced(text, "text")[0]
+    record_file = fenced(text, "markdown")[0]
+    _, front, body = record_file.split("---\n", 2)
+    return text, transcript, yaml.safe_load(front), body.lstrip("\n")
+
+
+def as_import(data, transcript):
+    """What a person does later in the full engine: supply the real source id and hash."""
+    data = copy.deepcopy(data)
+    directory = Path(tempfile.mkdtemp()).resolve()
+    (directory / data["sources"][0]["path"]).write_text(transcript, encoding="utf-8")
+    source = file_source.read_source(directory, data["sources"][0]["path"])
+    old = data["meeting"]["source_meeting_id"]
+    blob = json.dumps(data).replace(old, source["source_meeting_id"])
+    data = json.loads(blob)
+    data["sources"][0]["sha256"] = source["sha256"]
+    config = directory / "source.json"
+    config.write_text(json.dumps({"directory": ".", "recursive": False, "text_encoding": "auto"}))
+    return data, config
+
+
+class PackShapeTests(unittest.TestCase):
+    def test_instructions_fit_the_portal_limit(self):
+        self.assertLessEqual(len(read(INSTRUCTIONS)), INSTRUCTION_LIMIT)
+
+    def test_expected_files_exist_and_instructions_name_each_knowledge_file(self):
+        names = sorted(p.name for p in KNOWLEDGE.glob("*.md"))
+        self.assertEqual([n[:2] for n in names], ["01", "02", "03", "04", "05", "06"])
+        instructions = read(INSTRUCTIONS)
+        for name in names:
+            self.assertIn(name.removesuffix(".md"), instructions, name)
+        self.assertIn("07-client-config", instructions)
+        self.assertTrue((PORTAL / "templates" / "client-config.template.md").is_file())
+
+    def test_pack_never_tells_the_model_to_run_code(self):
+        for path in [INSTRUCTIONS, *KNOWLEDGE.glob("*.md")]:
+            text = read(path)
+            with self.subTest(file=path.name):
+                self.assertNotRegex(text, r"scripts/|\bpython3?\b|--workstream-floors|--source-config")
+
+    def test_schema_version_matches_the_engine(self):
+        self.assertIn(f'schema_version: "{mr.VERSION}"', read(KNOWLEDGE / "01-record-format.md"))
+
+
+class EngineParityTests(unittest.TestCase):
+    def setUp(self):
+        self.schema = read(KNOWLEDGE / "02-schema-and-sensitivity.md")
+        self.instructions = read(INSTRUCTIONS)
+
+    def test_every_engine_enum_value_appears_in_the_schema_file(self):
+        for group in (mr.TYPES, mr.MEETINGS, mr.TIERS, mr.AUDIENCES):
+            for value in group:
+                with self.subTest(value=value):
+                    self.assertIn(value, self.schema)
+
+    def test_meeting_type_floors_match_the_engine(self):
+        floors = {"internal_standup": "standard", "client_meeting": "standard",
+                  "account_meeting": "confidential", "sales_meeting": "confidential",
+                  "corporate_meeting": "restricted"}
+        for meeting, tier in floors.items():
+            with self.subTest(meeting=meeting):
+                self.assertRegex(self.schema, rf"\|\s*{meeting}\s*\|\s*{tier}\s*\|")
+        engine = {"account_meeting": 1, "sales_meeting": 1, "corporate_meeting": 2}
+        for meeting, level in engine.items():
+            self.assertEqual(mr.TIERS[floors[meeting]], level)
+        self.assertIn("internal_standup and client_meeting standard", self.instructions)
+        self.assertIn("account_meeting and sales_meeting confidential", self.instructions)
+        self.assertIn("corporate_meeting restricted", self.instructions)
+
+    def test_escalation_signals_match_the_extraction_skill(self):
+        skill = read(ROOT / "skills" / "pmo-extract" / "SKILL.md")
+        line = re.search(r"Raise to restricted for (.+?)\.\n", skill).group(1)
+        signals = [s.strip() for s in re.split(r",| or ", line) if s.strip()]
+        self.assertGreaterEqual(len(signals), 10)
+        for signal in signals:
+            with self.subTest(signal=signal):
+                self.assertIn(signal, self.instructions)
+
+    def test_reader_hierarchy_is_stated_in_both_the_instructions_and_governance(self):
+        self.assertEqual(mr.READS["account"], {"internal", "account"})
+        self.assertEqual(mr.READS["internal"], {"internal"})
+        self.assertIn("account reads internal and account", self.instructions)
+        self.assertIn("sales reads internal and sales", self.instructions)
+        self.assertIn("internal reads internal only", self.instructions)
+        self.assertIn("leadership and allowlist read all", self.instructions)
+
+    def test_review_triggers_match_review_required(self):
+        base = dict(record_type="action", sensitivity="standard", confidence="high", client_commitment=False,
+                    inferred=False, owner="A")
+        self.assertFalse(mr.review_required(base))
+        for change in (dict(confidence="low"), dict(client_commitment=True), dict(inferred=True),
+                       dict(owner=None), dict(sensitivity="confidential")):
+            self.assertTrue(mr.review_required({**base, **change}), change)
+        risk = dict(base, record_type="risk", impact="high")
+        self.assertTrue(mr.review_required(risk))
+        text = read(KNOWLEDGE / "02-schema-and-sensitivity.md")
+        for phrase in ("client_commitment is true", "risk impact is high", "confidence is low",
+                       "inferred assumption", "person field is missing"):
+            self.assertIn(phrase, text)
+
+    def test_risk_score_scales_match_the_engine(self):
+        self.assertEqual(mr.LEVEL, {"low": 1, "medium": 2, "high": 3})
+        self.assertEqual(mr.DETECT_FACTOR, {"high": 1, "medium": 2, "low": 3})
+        text = read(KNOWLEDGE / "05-status-and-check-procedure.md")
+        self.assertIn("high detectability = 1", text)
+        self.assertIn("low detectability = 3", text)
+        self.assertEqual(mr.STALE_DAYS, 14)
+        self.assertIn("Default 14", text)
+
+
+class WorkedExampleTests(unittest.TestCase):
+    def setUp(self):
+        self.text, self.transcript, self.data, self.body = example_parts()
+
+    def test_example_has_no_seal_fields(self):
+        for forbidden in ("content_sha256", "reviewed_content_sha256", "history"):
+            self.assertNotIn(forbidden, self.data)
+            for record in self.data["records"]:
+                self.assertNotIn(forbidden, record)
+        self.assertIsNone(self.data["sources"][0]["sha256"])
+        self.assertFalse(self.data["storage"]["permissions_verified"])
+
+    def test_agent_labelled_records_use_only_agent_review_statuses(self):
+        for record in self.data["records"]:
+            self.assertIn(record["review_status"], {"needs_review", "auto_accepted"})
+
+    def test_example_passes_the_engine_validator_with_verbatim_quote_checking(self):
+        data, config = as_import(self.data, self.transcript)
+        sealed = mr.prepare(data)
+        self.assertEqual(mr.validate(sealed, config), [])
+
+    def test_example_review_labels_equal_the_engine_rule(self):
+        for record in self.data["records"]:
+            expected = "needs_review" if mr.review_required(record) else "auto_accepted"
+            self.assertEqual(record["review_status"], expected, record["record_id"])
+
+    def test_example_body_matches_the_engines_rendering(self):
+        data, _ = as_import(self.data, self.transcript)
+        engine = mr.render_body(mr.prepare(data)).split("## Audit")[0]
+        # The source id differs only in the Audit section, which is cut above.
+        self.assertEqual(self.body.split("## Audit")[0].strip(), engine.strip())
+
+    def test_example_status_report_agrees_with_engine_aging_and_risk_priority(self):
+        reviewed = {f"checkout-migration-20260303-00{n}" for n in (2, 4, 5, 6, 8)}
+        pending = "checkout-migration-20260303-007"
+        eligible = []
+        for record in self.data["records"]:
+            if record["record_id"] == pending:
+                continue
+            record = dict(record)
+            if record["record_id"] in reviewed:
+                record["review_status"] = "reviewed"
+            eligible.append(record)
+        self.assertEqual(len(eligible), 9)
+        attention = mr.attention(eligible, self.data["meeting"]["date"], EXAMPLE_AS_OF)
+        engine = [(i["record_id"][-3:], i["age_days"], i["reasons"]) for i in attention["items"]]
+        rows = re.findall(r"^\| \.\.\.-(\d{3}) \| \w+ \| (\d+) \| (.+?) \|$", self.text, flags=re.M)
+        listed = [(n, int(age), [r.strip() for r in re.sub(r"\(.*?\)", "", reasons).split(",")])
+                  for n, age, reasons in rows]
+        self.assertEqual(listed, engine)
+        priority = mr.risk_priority(eligible)
+        self.assertEqual([(s["record_id"][-3:], s["score"]) for s in priority["scored"]], [("004", 9)])
+        self.assertEqual([(u["record_id"][-3:], u["missing"]) for u in priority["unscored"]],
+                         [("008", ["likelihood"])])
+        self.assertIn("= 9", self.text)
+
+    def test_example_reader_view_counts_match_the_report_footer(self):
+        reviewed = {f"checkout-migration-20260303-00{n}" for n in (2, 4, 5, 6, 8)}
+        records = [dict(r, review_status="reviewed" if r["record_id"] in reviewed else r["review_status"])
+                   for r in self.data["records"]]
+        for record in records:
+            if record["review_status"] == "reviewed":
+                record.update(reviewed_by="Priya Nair", reviewed_at="2026-03-05T10:00:00+00:00",
+                              review_evidence="confirmed")
+        view = mr.eligible({"records": records}, "internal")
+        self.assertEqual(len(view), 9)
+        self.assertIn("Records: 9 included, withheld above tier: 0, pending review: 1", self.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

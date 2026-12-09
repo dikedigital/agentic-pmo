@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add `portal/`: an upload pack for chat portals where an agent can hold instructions and files but cannot run code. `agent-instructions.md` (6.8k characters) plus six knowledge files and a client-config template. Same schema, floors, review gates and audience-scoped status; the record format drops the tool-maintained seal fields, so the model labels and people store, review and enforce. See `portal/README.md` for what is lost without code.
+- `tests/test_portal_pack.py` pins the pack to the engine: enums, floors, review triggers, escalation signals, reader hierarchy and risk score scales, and checks the worked example with the engine's own validator, renderer, aging and risk-priority code.
+- `.gitignore` excludes `portal/local/` (the filled client config holds client names).
+
 ## 0.3.3
 
 - Risks gain an optional `detectability` (how early a failure would be noticed). `eligible` returns a `risk_priority` block: likelihood x impact x detection difficulty (1 to 27), derived on read and never stored. A risk missing any input is listed as unscored; nothing is estimated. The Risks table shows a Detectability column only when used, so older documents render and validate unchanged.

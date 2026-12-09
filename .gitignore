@@ -28,3 +28,6 @@ _incoming/
 
 # local source configuration (paths) and validation scratch
 *.local.json
+
+# portal agent: filled client config holds client names, never commit
+portal/local/
