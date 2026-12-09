@@ -13,7 +13,7 @@ Write a status summary scoped to one audience. Use only the records the audience
 - workstream and reporting period
 - reviewer_name
 - audience: internal, account, sales, leadership or allowlist
-- the reviewed records for the period. Read them with `scripts/meeting_record.py eligible <meeting.md> --audience <audience>` (add --workstream, --from-date, --to-date). The reader applies the access filter below, drops records pending review, and omits history. Do not scrape the Markdown tables.
+- the reviewed records for the period. Read them with `scripts/meeting_record.py eligible <meeting.md> --audience <audience>` (add --workstream, --from-date, --to-date, and --as-of set to the report date; --stale-days defaults to 14). The reader applies the access filter below, drops records pending review, and omits history. It also returns an `attention` block: aged and blocked items computed only from the records this audience may read. Use that block. Do not compute ages yourself and do not scrape the Markdown tables.
 
 ## Instructions
 
@@ -33,12 +33,17 @@ RULES
 - List open risks by category with impact.
 - List unresolved dependencies and decisions in the period.
 - Keep the narrative to three sentences.
+- If the reader returns no eligible records, say so in one line and stop. Do not write an empty or generic digest, and do not hint at withheld records.
+- Needs attention: list every item in attention.items with its record ID, age in days and reasons (blocked, overdue, stale). Order as given. Add nothing the block does not contain.
+- Inputs needed: from attention.items only. A blocked action is a blocker to clear (show its blocker text). An open dependency is an input from another party. A pending assumption needs validation (show its owner and date, or TBD). Never invent a decision that no record asks for. Records of type decision are decisions already made, listed under Decisions.
+- Focus: one sentence recommending where to spend next week. It must cite record IDs from attention.items and add no outside information. If attention.items is empty, write: Nothing aged or blocked.
+- A risk has no resolution field. Keep listing it until a later reviewed record in the input says otherwise. Never mark a risk resolved on your own.
 - Add no progress absent from the included records.
 - For any restricted record shown to leadership or allowlist, replace personal names with roles.
 - End with the audit footer.
 
 OUTPUT
-Markdown with sections: Health, Decisions, Actions, Risks, Dependencies, Audit.
+Markdown with sections: Health, Decisions, Actions, Risks, Dependencies, Needs attention, Inputs needed, Focus, Audit. Omit a section only when it has no eligible content.
 
 AUDIT FOOTER
 Source meetings: [ids]
@@ -46,6 +51,7 @@ Generated: [timestamp]
 Reviewed by: [reviewer_name]
 Audience: [audience]
 Records: [n included], withheld above tier: [n]
+As of: [as_of date], stale after [stale_days] days
 ```
 
 ## Save

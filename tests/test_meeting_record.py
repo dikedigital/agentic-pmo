@@ -229,6 +229,73 @@ class MeetingRecordTests(unittest.TestCase):
     def test_source_paths_are_relative(self):
         self.assertFalse(Path(self.data["sources"][0]["path"]).is_absolute())
 
+    def attention(self, data=None, *args):
+        # Modifying a sealed record correctly drops it to needs_review, so tests that edit
+        # fields start from an unsealed document and let write seal it.
+        self.assertEqual(self.cli("write", data or demo.document()).returncode, 0)
+        result = self.cli("eligible", None, "--audience", "internal", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        response = json.loads(result.stdout)
+        return {i["record_id"]: i for i in response["attention"]["items"]}, response
+
+    def test_attention_flags_blocked_pending_and_open_items(self):
+        items, response = self.attention(None, "--as-of", "2026-01-06")
+        self.assertEqual(items["demo-001"]["reasons"], ["blocked"])
+        self.assertEqual(items["demo-004"]["reasons"], ["pending_validation"])
+        self.assertEqual(items["demo-005"]["reasons"], ["open_dependency"])
+        self.assertNotIn("demo-002", items)  # decisions are point-in-time
+        self.assertNotIn("demo-006", items)  # status records are point-in-time
+        self.assertNotIn("demo-003", items)  # risk is not stale at one day old
+        self.assertEqual(items["demo-001"]["age_days"], 1)
+        self.assertEqual(response["attention"]["counts"],
+                         {"blocked": 1, "open_dependency": 1, "pending_validation": 1})
+
+    def test_stale_boundary_and_overdue(self):
+        items, _ = self.attention(None, "--as-of", "2026-01-19")  # exactly 14 days
+        self.assertTrue(all("stale" not in i["reasons"] for i in items.values()))
+        self.assertEqual(items["demo-001"]["reasons"], ["blocked", "overdue"])  # due 2026-01-08
+        result = self.cli("eligible", None, "--audience", "internal", "--as-of", "2026-01-20")
+        later = {i["record_id"]: i for i in json.loads(result.stdout)["attention"]["items"]}
+        self.assertEqual(later["demo-001"]["reasons"], ["blocked", "overdue", "stale"])
+        self.assertEqual(later["demo-003"]["reasons"], ["stale"])
+        self.assertIn("stale", later["demo-004"]["reasons"])
+        self.assertIn("stale", later["demo-005"]["reasons"])
+        self.assertEqual(later["demo-001"]["age_days"], 15)
+
+    def test_closed_items_are_not_flagged(self):
+        data = demo.document()
+        data["records"][0].update(status="done", blocker=None)
+        data["records"][3].update(validation_status="validated", validation_evidence="Checked in staging")
+        data["records"][4].update(status="resolved")
+        items, _ = self.attention(data, "--as-of", "2026-03-01")
+        self.assertEqual(set(items), {"demo-003"})  # only the risk remains, and it is stale
+        self.assertEqual(items["demo-003"]["reasons"], ["stale"])
+
+    def test_overdue_assumption_validation_date(self):
+        data = demo.document()
+        data["records"][3]["validation_date"] = "2026-01-10"
+        items, _ = self.attention(data, "--as-of", "2026-01-12")
+        self.assertEqual(items["demo-004"]["reasons"], ["pending_validation", "overdue"])
+
+    def test_attention_never_includes_records_the_reader_cannot_see(self):
+        data = demo.document()
+        data["records"][0]["review_status"] = "needs_review"
+        items, response = self.attention(data, "--as-of", "2026-01-20")
+        self.assertNotIn("demo-001", items)  # pending review: withheld, so never hinted at
+        self.assertNotIn("demo-001", json.dumps(response["attention"]))
+
+    def test_as_of_before_meeting_and_invalid_inputs(self):
+        items, response = self.attention(None, "--as-of", "2026-01-04")
+        self.assertEqual((items, response["records"]), ({}, []))
+        for bad in (("--as-of", "yesterday"), ("--stale-days", "0")):
+            result = self.cli("eligible", None, "--audience", "internal", *bad)
+            self.assertNotEqual(result.returncode, 0, bad)
+
+    def test_stale_days_is_configurable(self):
+        items, _ = self.attention(None, "--as-of", "2026-01-10", "--stale-days", "3")
+        self.assertIn("stale", items["demo-001"]["reasons"])
+        self.assertEqual(items["demo-001"]["age_days"], 5)
+
     def test_inferred_assumption_cannot_be_high_confidence(self):
         data = deepcopy(self.data)
         data["records"][3].update(inferred=True, confidence="high", review_status="needs_review")
