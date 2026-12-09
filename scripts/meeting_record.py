@@ -31,6 +31,8 @@ AUDIENCES = {"internal", "account", "sales", "leadership", "allowlist"}
 # a function reader reads its own tier plus internal, an internal reader reads internal only.
 READS = {"internal": {"internal"}, "account": {"internal", "account"}, "sales": {"internal", "sales"},
          "leadership": AUDIENCES, "allowlist": AUDIENCES}
+STALE_DAYS = 14
+OPEN_ACTION = {"open", "in_progress", "blocked"}
 MEETINGS = {"internal_standup", "client_meeting", "account_meeting", "sales_meeting", "corporate_meeting"}
 ENVELOPE = {"record_id", "record_type", "source_meeting_id", "meeting_type", "source_quote",
             "confidence", "sensitivity", "audience", "review_status", "extracted_at"}
@@ -234,7 +236,7 @@ def validate(data, source_config=None, check_seals=True, floors=None):
             require(record.get("status") in {"open", "in_progress", "blocked", "done"}, prefix + "Invalid action status")
         if kind == "risk":
             require(record.get("category") in {"delivery", "scope", "resource", "client", "technical", "operational"}, prefix + "Invalid risk category")
-            for field in ("likelihood", "impact"):
+            for field in ("likelihood", "impact", "detectability"):
                 require(record.get(field) is None or record[field] in {"high", "medium", "low"}, prefix + f"Invalid {field}")
         if kind == "assumption":
             require(record.get("validation_status") in {"pending", "validated", "rejected"}, prefix + "Invalid assumption status")
@@ -353,6 +355,9 @@ def render_body(data):
         lines += [""]
     for heading, kind, columns in TABLES:
         rows = [r for r in records if r["record_type"] == kind]
+        if kind == "risk" and any(r.get("detectability") for r in rows):
+            # Added only when used, so documents written before v0.3.3 still render identically.
+            columns = columns + [("Detectability", "detectability")]
         lines += [f"## {heading}", ""]
         if not rows:
             lines += ["None identified.", ""]
@@ -448,6 +453,71 @@ def eligible(data, audience):
                  (r["review_status"] == "auto_accepted" and not review_required(r)))]
 
 
+def attention(records, meeting_day, as_of, stale_days=STALE_DAYS):
+    """Aging and attention flags for records the reader may already see.
+
+    Computed only from the records passed in, so it can reveal nothing about withheld
+    records. Decisions and status records are point-in-time and are never aged. Risks
+    have no resolution field, so a risk stays open (and can go stale) until a later
+    reviewed record supersedes it.
+    """
+    age = (date.fromisoformat(as_of) - date.fromisoformat(meeting_day)).days
+    items = []
+    for record in records:
+        kind, reasons = record["record_type"], []
+        if kind == "action" and record.get("status") in OPEN_ACTION:
+            if record["status"] == "blocked":
+                reasons.append("blocked")
+            if record.get("due_date") and record["due_date"] < as_of:
+                reasons.append("overdue")
+        elif kind == "assumption" and record.get("validation_status") == "pending":
+            reasons.append("pending_validation")
+            if record.get("validation_date") and record["validation_date"] < as_of:
+                reasons.append("overdue")
+        elif kind == "dependency" and record.get("status") == "open":
+            reasons.append("open_dependency")
+        elif kind != "risk":
+            continue
+        if age > stale_days:
+            reasons.append("stale")
+        if reasons:
+            items.append({"record_id": record["record_id"], "record_type": kind,
+                          "age_days": age, "reasons": reasons})
+    items.sort(key=lambda item: (-len(item["reasons"]), item["record_id"]))
+    counts = {}
+    for item in items:
+        for reason in item["reasons"]:
+            counts[reason] = counts.get(reason, 0) + 1
+    return {"as_of": as_of, "stale_days": stale_days, "items": items, "counts": dict(sorted(counts.items()))}
+
+
+LEVEL = {"low": 1, "medium": 2, "high": 3}
+# Detectability is how early a failure would be noticed. Hard-to-detect risks score worse.
+DETECT_FACTOR = {"high": 1, "medium": 2, "low": 3}
+
+
+def risk_priority(records):
+    """Pre-mortem style priority: likelihood x impact x detection difficulty (1 to 27).
+
+    Derived on read, never stored. A risk missing any of the three inputs is reported as
+    unscored with the missing fields. Nothing is estimated or defaulted.
+    """
+    scored, unscored = [], []
+    for record in records:
+        if record["record_type"] != "risk":
+            continue
+        fields = {k: record.get(k) for k in ("likelihood", "impact", "detectability")}
+        missing = [k for k, v in fields.items() if v is None]
+        if missing:
+            unscored.append({"record_id": record["record_id"], "missing": missing})
+            continue
+        score = LEVEL[fields["likelihood"]] * LEVEL[fields["impact"]] * DETECT_FACTOR[fields["detectability"]]
+        scored.append({"record_id": record["record_id"], "score": score, **fields})
+    scored.sort(key=lambda item: (-item["score"], item["record_id"]))
+    unscored.sort(key=lambda item: item["record_id"])
+    return {"scored": scored, "unscored": unscored}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("write", "update", "render", "validate", "eligible"))
@@ -457,6 +527,10 @@ def main():
     parser.add_argument("--workstream-floors", type=Path,
                         help="JSON map of workstream -> minimum sensitivity; keep it in the impl config, not this repo")
     parser.add_argument("--workstream", help="Optional exact workstream filter for eligible")
+    parser.add_argument("--as-of", help="eligible: evaluate aging as of this ISO date (default today, UTC); "
+                                        "meetings after it are excluded")
+    parser.add_argument("--stale-days", type=int, default=STALE_DAYS,
+                        help=f"eligible: open items older than this many days since the meeting are stale (default {STALE_DAYS})")
     parser.add_argument("--from-date", help="Optional inclusive meeting-date filter for eligible")
     parser.add_argument("--to-date", help="Optional inclusive meeting-date filter for eligible")
     args = parser.parse_args()
@@ -491,16 +565,20 @@ def main():
         if args.command == "eligible":
             if args.audience not in AUDIENCES:
                 raise RecordError("eligible requires --audience: " + ", ".join(sorted(AUDIENCES)))
-            for bound in (args.from_date, args.to_date):
+            as_of = args.as_of or datetime.now(timezone.utc).date().isoformat()
+            for bound in (args.from_date, args.to_date, as_of):
                 if bound and not iso_date(bound):
-                    raise RecordError("Period bounds must be ISO dates")
+                    raise RecordError("Period bounds and --as-of must be ISO dates")
+            if args.stale_days < 1:
+                raise RecordError("--stale-days must be at least 1")
             selected = eligible(data, args.audience)
             if args.workstream:
                 selected = [r for r in selected if r.get("workstream", data["workstream"]) == args.workstream]
             day = data["meeting"]["date"]
-            if (args.from_date and day < args.from_date) or (args.to_date and day > args.to_date):
+            if (args.from_date and day < args.from_date) or (args.to_date and day > args.to_date) or day > as_of:
                 selected = []
-            result = {"records": selected, "audit": {"source_meetings": sorted({r["source_meeting_id"] for r in selected}),
+            result = {"records": selected, "attention": attention(selected, day, as_of, args.stale_days),
+                      "risk_priority": risk_priority(selected), "audit": {"source_meetings": sorted({r["source_meeting_id"] for r in selected}),
                       "generated_at": now(), "audience": args.audience, "included_count": len(selected),
                       "withheld_count": len(data["records"]) - len(selected)}}
         else:

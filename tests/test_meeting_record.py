@@ -229,6 +229,123 @@ class MeetingRecordTests(unittest.TestCase):
     def test_source_paths_are_relative(self):
         self.assertFalse(Path(self.data["sources"][0]["path"]).is_absolute())
 
+    def attention(self, data=None, *args):
+        # Modifying a sealed record correctly drops it to needs_review, so tests that edit
+        # fields start from an unsealed document and let write seal it.
+        self.assertEqual(self.cli("write", data or demo.document()).returncode, 0)
+        result = self.cli("eligible", None, "--audience", "internal", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        response = json.loads(result.stdout)
+        return {i["record_id"]: i for i in response["attention"]["items"]}, response
+
+    def test_attention_flags_blocked_pending_and_open_items(self):
+        items, response = self.attention(None, "--as-of", "2026-01-06")
+        self.assertEqual(items["demo-001"]["reasons"], ["blocked"])
+        self.assertEqual(items["demo-004"]["reasons"], ["pending_validation"])
+        self.assertEqual(items["demo-005"]["reasons"], ["open_dependency"])
+        self.assertNotIn("demo-002", items)  # decisions are point-in-time
+        self.assertNotIn("demo-006", items)  # status records are point-in-time
+        self.assertNotIn("demo-003", items)  # risk is not stale at one day old
+        self.assertEqual(items["demo-001"]["age_days"], 1)
+        self.assertEqual(response["attention"]["counts"],
+                         {"blocked": 1, "open_dependency": 1, "pending_validation": 1})
+
+    def test_stale_boundary_and_overdue(self):
+        items, _ = self.attention(None, "--as-of", "2026-01-19")  # exactly 14 days
+        self.assertTrue(all("stale" not in i["reasons"] for i in items.values()))
+        self.assertEqual(items["demo-001"]["reasons"], ["blocked", "overdue"])  # due 2026-01-08
+        result = self.cli("eligible", None, "--audience", "internal", "--as-of", "2026-01-20")
+        later = {i["record_id"]: i for i in json.loads(result.stdout)["attention"]["items"]}
+        self.assertEqual(later["demo-001"]["reasons"], ["blocked", "overdue", "stale"])
+        self.assertEqual(later["demo-003"]["reasons"], ["stale"])
+        self.assertIn("stale", later["demo-004"]["reasons"])
+        self.assertIn("stale", later["demo-005"]["reasons"])
+        self.assertEqual(later["demo-001"]["age_days"], 15)
+
+    def test_closed_items_are_not_flagged(self):
+        data = demo.document()
+        data["records"][0].update(status="done", blocker=None)
+        data["records"][3].update(validation_status="validated", validation_evidence="Checked in staging")
+        data["records"][4].update(status="resolved")
+        items, _ = self.attention(data, "--as-of", "2026-03-01")
+        self.assertEqual(set(items), {"demo-003"})  # only the risk remains, and it is stale
+        self.assertEqual(items["demo-003"]["reasons"], ["stale"])
+
+    def test_overdue_assumption_validation_date(self):
+        data = demo.document()
+        data["records"][3]["validation_date"] = "2026-01-10"
+        items, _ = self.attention(data, "--as-of", "2026-01-12")
+        self.assertEqual(items["demo-004"]["reasons"], ["pending_validation", "overdue"])
+
+    def test_attention_never_includes_records_the_reader_cannot_see(self):
+        data = demo.document()
+        data["records"][0]["review_status"] = "needs_review"
+        items, response = self.attention(data, "--as-of", "2026-01-20")
+        self.assertNotIn("demo-001", items)  # pending review: withheld, so never hinted at
+        self.assertNotIn("demo-001", json.dumps(response["attention"]))
+
+    def test_as_of_before_meeting_and_invalid_inputs(self):
+        items, response = self.attention(None, "--as-of", "2026-01-04")
+        self.assertEqual((items, response["records"]), ({}, []))
+        for bad in (("--as-of", "yesterday"), ("--stale-days", "0")):
+            result = self.cli("eligible", None, "--audience", "internal", *bad)
+            self.assertNotEqual(result.returncode, 0, bad)
+
+    def test_stale_days_is_configurable(self):
+        items, _ = self.attention(None, "--as-of", "2026-01-10", "--stale-days", "3")
+        self.assertIn("stale", items["demo-001"]["reasons"])
+        self.assertEqual(items["demo-001"]["age_days"], 5)
+
+    def risk(self, data, number, likelihood, impact, detectability):
+        risk = deepcopy(next(r for r in data["records"] if r["record_type"] == "risk"))
+        risk.update(record_id=f"demo-{number:03d}", likelihood=likelihood, impact=impact,
+                    detectability=detectability)
+        if impact == "high":  # high-impact risks can never be auto-accepted: model a real review
+            risk.update(review_status="reviewed", reviewed_by="independent-reviewer",
+                        reviewed_at="2026-01-06T09:00:00+00:00", review_evidence="Approved in review ticket DEMO-1")
+            risk["reviewed_content_sha256"] = mr.fingerprint(risk)
+        data["records"].append(risk)
+        return risk
+
+    def priority(self, data):
+        self.assertEqual(self.cli("write", data).returncode, 0)
+        result = self.cli("eligible", None, "--audience", "internal", "--as-of", "2026-01-06")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)["risk_priority"]
+
+    def test_risk_priority_scores_orders_and_never_guesses(self):
+        data = demo.document()  # demo-003 is medium/medium with no detectability
+        self.risk(data, 7, "high", "high", "low")      # 3 * 3 * 3 = 27, the maximum
+        self.risk(data, 8, "high", "high", "high")     # 3 * 3 * 1 = 9
+        self.risk(data, 9, "medium", "medium", "low")  # 2 * 2 * 3 = 12
+        self.risk(data, 10, "low", "low", "high")      # 1 * 1 * 1 = 1, the minimum
+        self.risk(data, 11, None, "high", "medium")    # missing likelihood
+        result = self.priority(data)
+        self.assertEqual([(i["record_id"], i["score"]) for i in result["scored"]],
+                         [("demo-007", 27), ("demo-009", 12), ("demo-008", 9), ("demo-010", 1)])
+        self.assertEqual(result["unscored"], [
+            {"record_id": "demo-003", "missing": ["detectability"]},
+            {"record_id": "demo-011", "missing": ["likelihood"]}])
+
+    def test_risk_priority_only_considers_records_the_reader_can_see(self):
+        data = demo.document()
+        hidden = self.risk(data, 7, "medium", "medium", "low")
+        hidden["review_status"] = "needs_review"
+        result = self.priority(data)
+        self.assertNotIn("demo-007", json.dumps(result))
+
+    def test_detectability_validated_and_rendered_only_when_used(self):
+        plain = mr.prepare(demo.document())
+        self.assertNotIn("Detectability", mr.render_body(plain))  # older documents render unchanged
+        used = demo.document()
+        self.risk(used, 7, "high", "high", "low")
+        self.assertEqual(self.cli("write", used).returncode, 0)
+        self.assertIn("Detectability", self.path.read_text(encoding="utf-8"))
+        self.assertEqual(self.cli("validate").returncode, 0)
+        bad = demo.document()
+        self.risk(bad, 7, "high", "high", "sometimes")
+        self.assertTrue(any("Invalid detectability" in e for e in mr.validate(mr.prepare(bad))))
+
     def test_inferred_assumption_cannot_be_high_confidence(self):
         data = deepcopy(self.data)
         data["records"][3].update(inferred=True, confidence="high", review_status="needs_review")

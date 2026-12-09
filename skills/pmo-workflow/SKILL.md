@@ -2,6 +2,10 @@
 name: pmo-workflow
 description: Lightweight governed AI-assisted PM workflow, v0.3. Use when turning meeting transcripts into trusted PM records and audience-scoped status reports, with sensitivity tiers and access control. Orchestrates extraction, classification, a human review gate and audience-scoped reporting. Invoke for the full procedure, or use /pmo-extract and /pmo-status for single steps.
 invocation: auto
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
 ---
 
 # PMO Workflow (v0.3)

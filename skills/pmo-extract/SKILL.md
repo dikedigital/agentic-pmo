@@ -2,6 +2,16 @@
 name: pmo-extract
 description: Extract structured PM records from one meeting transcript into the canonical schema, and classify each record by sensitivity and audience. Run after a standup, client, account, sales or corporate meeting. Returns actions, decisions, risks, assumptions, dependencies and status in one structured Markdown file per meeting (YAML front matter plus generated tables), each record with a verbatim source quote, confidence, sensitivity, audience and a review flag. Invoke explicitly with /pmo-extract.
 invocation: user
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
+  - Bash(python scripts/file_source.py list:*)
+  - Bash(python scripts/file_source.py read:*)
+  - Bash(python3 scripts/file_source.py list:*)
+  - Bash(python3 scripts/file_source.py read:*)
+  - Bash(python scripts/meeting_record.py validate:*)
+  - Bash(python3 scripts/meeting_record.py validate:*)
 ---
 
 # PMO Extract (v0.3)
@@ -37,6 +47,7 @@ RULES
 - Include a source_quote copied verbatim for every record.
 - If owner is not stated, set owner to null and lower confidence.
 - Never infer a name not present in known_people or the transcript.
+- Set a risk's likelihood, impact and detectability (how early the failure would be noticed: high means easy to spot early) only when the transcript supports each one. Otherwise leave it null. Never fill them in to make a risk scoreable.
 - Record a premise the participants state but have not verified as an assumption. A premise you infer yourself is an assumption with inferred true, confidence low and needs_review. Never present an inference as something a participant said.
 - Set client_commitment and inferred explicitly (true or false) on every record.
 - Set confidence: high when stated with owner and detail clear, medium when missing owner or date or detail, low when inferred.
@@ -68,6 +79,8 @@ Return the canonical meeting mapping defined in references/single-file-format.md
 ```
 
 ## Write one file at the highest tier
+
+The `write`, `update` and `render` commands are deliberately not pre-approved in this skill's `allowed-tools`, so you confirm the destination path before any file is created. See docs/tool-limits.md.
 
 Pipe the mapping to `scripts/meeting_record.py write <path>.md --source-config <config> --workstream-floors <floors>`, then run `validate` with the same flags. Write exactly one file per meeting, at the location that matches the most sensitive record or history snapshot in it:
 
