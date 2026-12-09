@@ -36,6 +36,16 @@ Each workstream has a minimum sensitivity. The effective floor is the higher of 
 
 If a workstream is not in this table, the agent asks the operator and, if still unknown, applies confidential.
 
+Code mode reads this JSON block, so keep it identical to the table above. Workstream names must match the names used in records exactly. Delete the example entries and list yours.
+
+```json
+{
+  "Checkout Migration": "standard",
+  "Commercial Terms": "confidential",
+  "Executive Planning": "restricted"
+}
+```
+
 ## Reader groups
 
 Who sits in each audience. Write names or the group name used in the client's directory.

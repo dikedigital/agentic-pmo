@@ -8,6 +8,8 @@ own validator, renderer, aging and risk-priority code).
 import copy
 import hashlib
 import json
+import os
+import shutil
 from pathlib import Path
 import re
 import sys
@@ -67,15 +69,17 @@ class PackShapeTests(unittest.TestCase):
 
     def test_expected_files_exist_and_instructions_name_each_knowledge_file(self):
         names = sorted(p.name for p in KNOWLEDGE.glob("*.md"))
-        self.assertEqual([n[:2] for n in names], ["01", "02", "03", "04", "05", "06"])
+        # 07 is the client config the operator writes, so it is a template, not a knowledge file here.
+        self.assertEqual([n[:2] for n in names], ["01", "02", "03", "04", "05", "06", "08"])
         instructions = read(INSTRUCTIONS)
         for name in names:
             self.assertIn(name.removesuffix(".md"), instructions, name)
         self.assertIn("07-client-config", instructions)
         self.assertTrue((PORTAL / "templates" / "client-config.template.md").is_file())
 
-    def test_pack_never_tells_the_model_to_run_code(self):
-        for path in [INSTRUCTIONS, *KNOWLEDGE.glob("*.md")]:
+    def test_manual_mode_files_never_tell_the_model_to_run_code(self):
+        manual = [INSTRUCTIONS, *(p for p in KNOWLEDGE.glob("*.md") if not p.name.startswith("08"))]
+        for path in manual:
             text = read(path)
             with self.subTest(file=path.name):
                 self.assertNotRegex(text, r"scripts/|\bpython3?\b|--workstream-floors|--source-config")
@@ -217,6 +221,142 @@ class WorkedExampleTests(unittest.TestCase):
         view = mr.eligible({"records": records}, "internal")
         self.assertEqual(len(view), 9)
         self.assertIn("Records: 9 included, withheld above tier: 0, pending review: 1", self.text)
+
+
+
+class CodeModeTests(unittest.TestCase):
+    """Runs the helper block and the documented steps of 08-code-tools.md against the real scripts."""
+
+    def setUp(self):
+        self.text = read(KNOWLEDGE / "08-code-tools.md")
+        self.helpers = fenced(self.text, "python")[0]
+        _, self.transcript, self.data, _ = example_parts()
+        self.cwd = os.getcwd()
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.addCleanup(os.chdir, self.cwd)
+        os.chdir(self.dir)
+        for name in ("meeting_record.py", "file_source.py"):
+            shutil.copy(ROOT / "scripts" / name, self.dir / name)
+        self.ns = {}
+        exec(compile(self.helpers, "08-code-tools.md", "exec"), self.ns)
+        config = read(PORTAL / "templates" / "client-config.template.md")
+        Path("work").mkdir()
+        Path("work/floors.json").write_text(fenced(config, "json")[0])
+
+    def mapping(self):
+        name = self.data["sources"][0]["path"]
+        Path("work/sources").mkdir(parents=True, exist_ok=True)
+        Path("work/sources", name).write_text(self.transcript, encoding="utf-8")
+        source = self.ns["read_transcript"](name)
+        text = json.dumps(self.data).replace(self.data["meeting"]["source_meeting_id"], source["source_meeting_id"])
+        data = json.loads(text)
+        data["sources"][0]["sha256"] = source["sha256"]
+        data["sources"][0]["path"] = source["relative_path"]
+        return data
+
+    def write(self):
+        Path("work/records/checkout-migration").mkdir(parents=True)
+        path = "work/records/checkout-migration/2026-03-03-checkout-weekly-sync.md"
+        code, out, err = self.ns["run"]("write", path, "--source-config", "work/source.json",
+                                        "--workstream-floors", "work/floors.json", stdin=json.dumps(self.mapping()))
+        self.assertEqual(code, 0, err)
+        return path
+
+    def test_setup_finds_the_scripts_and_reports_ok(self):
+        self.assertEqual(self.ns["setup"](search=(".",)), "ok")
+
+    def test_setup_accepts_scripts_renamed_with_a_txt_ending(self):
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        for name in ("meeting_record.py", "file_source.py"):
+            shutil.copy(ROOT / "scripts" / name, folder / (name + ".txt"))
+        self.assertEqual(self.ns["setup"](search=(str(folder),)), "ok")
+
+    def test_setup_reports_missing_scripts_instead_of_pretending(self):
+        empty = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        shutil.rmtree("work/scripts", ignore_errors=True)
+        os.remove("meeting_record.py")
+        self.assertTrue(self.ns["setup"](search=(str(empty),)).startswith("missing"))
+
+    def test_floors_block_in_the_config_template_is_valid(self):
+        floors = json.loads((self.dir / "work/floors.json").read_text())
+        self.assertTrue(floors and set(floors.values()) <= set(mr.TIERS))
+        self.assertEqual(floors["Checkout Migration"], "standard")
+
+    def test_write_validates_quotes_against_the_transcript_and_seals_the_file(self):
+        self.ns["setup"](search=(".",))
+        path = self.write()
+        code, out, err = self.ns["run"]("validate", path, "--source-config", "work/source.json",
+                                        "--workstream-floors", "work/floors.json")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["evidence_verified"])
+        self.assertIn("content_sha256", Path(path).read_text())
+
+    def test_write_refuses_a_quote_that_is_not_verbatim(self):
+        self.ns["setup"](search=(".",))
+        Path("work/records/x").mkdir(parents=True)
+        bad = self.mapping()
+        bad["records"][1]["source_quote"] = "Tomas Vega: Load tests ran well on staging."
+        code, out, err = self.ns["run"]("write", "work/records/x/a.md", "--source-config", "work/source.json",
+                                        "--workstream-floors", "work/floors.json", stdin=json.dumps(bad))
+        self.assertNotEqual(code, 0)
+        self.assertFalse(Path("work/records/x/a.md").exists())
+
+    def test_floors_file_is_enforced(self):
+        self.ns["setup"](search=(".",))
+        Path("work/floors.json").write_text(json.dumps({"Checkout Migration": "confidential"}))
+        Path("work/records/x").mkdir(parents=True)
+        code, out, err = self.ns["run"]("write", "work/records/x/a.md", "--source-config", "work/source.json",
+                                        "--workstream-floors", "work/floors.json", stdin=json.dumps(self.mapping()))
+        self.assertNotEqual(code, 0)
+
+    def test_tampering_with_a_sealed_quote_fails_validation(self):
+        self.ns["setup"](search=(".",))
+        path = self.write()
+        text = Path(path).read_text()
+        self.assertIn("Load tests ran fine", text)
+        Path(path).write_text(text.replace("Load tests ran fine", "Load tests ran well"))
+        code, out, err = self.ns["run"]("validate", path, "--source-config", "work/source.json",
+                                        "--workstream-floors", "work/floors.json")
+        self.assertNotEqual(code, 0)
+
+    def test_review_helper_binds_approval_and_rejects_the_operator(self):
+        self.ns["setup"](search=(".",))
+        path = self.write()
+        ids = [f"checkout-migration-20260303-00{n}" for n in (2, 4, 5, 6, 8)]
+        same = self.ns["apply_review"](path, ids, "Dana Whitfield", "2026-03-05T10:00:00+00:00", "ok",
+                                       floors="work/floors.json")
+        self.assertNotEqual(same[0], 0)
+        code, out, err = self.ns["apply_review"](path, ids, "Priya Nair", "2026-03-05T10:00:00+00:00",
+                                                 "Reviewed against the transcript", floors="work/floors.json")
+        self.assertEqual(code, 0, err)
+
+    def test_status_from_the_scripts_matches_the_worked_example(self):
+        self.ns["setup"](search=(".",))
+        path = self.write()
+        ids = [f"checkout-migration-20260303-00{n}" for n in (2, 4, 5, 6, 8)]
+        self.assertEqual(self.ns["apply_review"](path, ids, "Priya Nair", "2026-03-05T10:00:00+00:00", "ok",
+                                                 floors="work/floors.json")[0], 0)
+        code, out, err = self.ns["run"]("eligible", path, "--audience", "internal", "--as-of", EXAMPLE_AS_OF,
+                                        "--stale-days", "14", "--workstream-floors", "work/floors.json")
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertEqual(result["audit"]["included_count"], 9)
+        self.assertEqual(result["audit"]["withheld_count"], 1)
+        got = [(i["record_id"][-3:], i["age_days"], i["reasons"]) for i in result["attention"]["items"]]
+        text = read(KNOWLEDGE / "06-worked-example.md")
+        rows = re.findall(r"^\| \.\.\.-(\d{3}) \| \w+ \| (\d+) \| (.+?) \|$", text, flags=re.M)
+        expected = [(n, int(a), [r.strip() for r in re.sub(r"\(.*?\)", "", reasons).split(",")]) for n, a, reasons in rows]
+        self.assertEqual(got, expected)
+        self.assertEqual([(s["record_id"][-3:], s["score"]) for s in result["risk_priority"]["scored"]], [("004", 9)])
+
+    def test_documented_commands_use_flags_the_cli_really_has(self):
+        for flag in ("--source-config", "--workstream-floors", "--audience", "--as-of", "--stale-days",
+                     "--workstream", "--from-date", "--to-date"):
+            self.assertIn(flag, self.text)
+            self.assertIn(flag, read(ROOT / "scripts" / "meeting_record.py"))
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ The framework's governance has two halves. The model labels. People and storage 
 
 State these limits when they matter. Never say a file is validated, sealed or approved.
 
+In code mode (08-code-tools) the rows for quote check, seal, schema validation, workstream floors and aging become available through the uploaded scripts. Reviewer identity, the audience declared in chat and storage permissions stay as shown: the scripts cannot reach them.
+
 ## Roles
 
 - General operator: runs standard meetings (internal_standup, client_meeting).
@@ -56,7 +58,7 @@ Shared drives usually inherit permissions downward. A more private tier needs it
 
 ## A chat is also a copy
 
-Anything pasted or uploaded into the portal now exists in the portal. Treat the chat itself as holding the highest tier of anything in it.
+Anything pasted or uploaded into the portal now exists in the portal. Treat the chat itself, and any code sandbox it uses, as holding the highest tier of anything in it.
 
 - A chat that holds restricted content is restricted. Do not share it. Delete it after the file is saved, if the portal allows.
 - Do not mix audiences in one chat. Start a new chat for a different audience.
