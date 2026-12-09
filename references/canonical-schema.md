@@ -1,6 +1,6 @@
 # Canonical PM record model (v0.3)
 
-Tool-independent data model for AI-assisted PM extraction. v0.3 retains the governed record envelope, adds assumptions, and stores one meeting in structured Markdown. See [single-file format](single-file-format.md) for the authoritative container, rendering, review fingerprints, and validation commands. Local profiles may explicitly override meeting types, starting floors, audience and roster source.
+Tool-independent data model for AI-assisted PM extraction. v0.3 retains the governed record envelope, adds assumptions, and stores one meeting in structured Markdown. See [single-file format](single-file-format.md) for the authoritative container, rendering, review fingerprints, and validation commands.
 
 The fields below define the record model; single-file-format.md defines its v0.3 storage contract. Legacy JSON examples below illustrate envelope fields only and are not the new output format.
 
@@ -13,6 +13,9 @@ The fields below define the record model; single-file-format.md defines its v0.3
 - Optional `depends_on` links reference existing record IDs without cycles. IDs persist across updates.
 - Material updates preserve previous record snapshots in `history` and invalidate approval. History participates in whole-file sensitivity.
 - Summary/notes contain supporting `record_ids`; generated tables must match the canonical data.
+- Source metadata stores the source-relative path and hash, never an absolute local path.
+- Sensitivity floors are unchanged from v0.2: the effective floor is the higher of the meeting-type floor and the workstream floor. The validator can enforce the per-client workstream floors from a config kept outside this repo (`--workstream-floors`).
+- Review trigger wording is aligned to the field values: risk impact `high` (the v0.2 text said `red`, which is a health value, not an impact value).
 
 ## What changed in v0.2
 
@@ -70,6 +73,18 @@ Every extracted record shares these fields.
 | made_by | string | no | Decision maker |
 | rationale | string | no | Stated reason |
 | affects | string | no | Workstream or deliverable affected |
+
+### assumption
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| statement | string | yes | The premise being relied on |
+| validation_status | enum | yes | pending, validated, rejected |
+| validation_owner | string | no | Person who will validate it. Null when not stated |
+| validation_date | date | no | Null when not stated |
+| validation_evidence | string | conditional | Required when validated or rejected |
+
+An assumption may be explicitly model-inferred (`inferred: true`). It then requires low confidence and review, and its quote is context, not a claim that someone stated it.
 
 ### dependency
 
@@ -165,7 +180,7 @@ Sensitivity sets a hard review floor. Confidence refines within a tier.
 
 - restricted: always needs_review by an authorized reviewer. Never auto_accepted. Excluded from cross-team roll-ups by default. Names replaced by roles in any output that leaves the restricted audience.
 - confidential: never auto_accepted. needs_review by the owning function before publishing. Reach limited to that function.
-- standard: needs_review when a client commitment is present, when risk impact is red, or when confidence is low. Otherwise auto_accepted.
+- standard: needs_review when a client commitment is present, when risk impact is high, when confidence is low, when an owner or decision maker is missing, or when the record is a model-inferred assumption. Otherwise auto_accepted.
 
 ## Storage placement
 
@@ -177,7 +192,9 @@ The complete meeting file lives in a location whose membership matches its most 
 | confidential | A function-scoped Shared Drive, open to that function and leadership |
 | restricted | AgenticOps-Restricted Shared Drive, open to leadership or the allowlist only |
 
-File name pattern: {yyyy-mm-dd}-{meeting-title-kebab}.md. The source metadata preserves adapter identity, file path and hash. One file is generated per meeting; separate status reports are optional requests.
+File name pattern: {yyyy-mm-dd}-{meeting-title-kebab}.md. The source metadata preserves adapter identity, source-relative path and hash. One file is generated per meeting; separate status reports are optional requests.
+
+A meeting with mixed sensitivity is stored whole at its highest tier and every record in that file shares one audience. There is no split or projection command yet, so extract such a meeting only where the restricted destination and operator are approved.
 
 The repository never holds client records or personal data. Only synthetic examples belong in a repository.
 

@@ -45,7 +45,7 @@ def document():
                              participants=[dict(name=name, role=None) for name in
                                            ("Alex Morgan", "Blair Chen", "Casey Rivera")],
                              participant_quote="Participants: Alex Morgan, Blair Chen, Casey Rivera"),
-                sources=[dict(source_meeting_id=source["source_meeting_id"], path=source["source_path"],
+                sources=[dict(source_meeting_id=source["source_meeting_id"], path=source["relative_path"],
                               sha256=source["sha256"])],
                 summary=dict(text="Audit-mode deployment is agreed; package verification awaits token access.",
                              record_ids=["demo-001", "demo-002", "demo-005"]), notes=[], records=records,

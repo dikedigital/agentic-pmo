@@ -26,6 +26,11 @@ VERSION = "0.3"
 LIMIT = 8 * 1024 * 1024
 TYPES = {"action", "decision", "risk", "assumption", "dependency", "status"}
 TIERS = {"standard": 0, "confidential": 1, "restricted": 2}
+AUDIENCES = {"internal", "account", "sales", "leadership", "allowlist"}
+# Reader hierarchy from references/governance.md: leadership and allowlist read every tier,
+# a function reader reads its own tier plus internal, an internal reader reads internal only.
+READS = {"internal": {"internal"}, "account": {"internal", "account"}, "sales": {"internal", "sales"},
+         "leadership": AUDIENCES, "allowlist": AUDIENCES}
 MEETINGS = {"internal_standup", "client_meeting", "account_meeting", "sales_meeting", "corporate_meeting"}
 ENVELOPE = {"record_id", "record_type", "source_meeting_id", "meeting_type", "source_quote",
             "confidence", "sensitivity", "audience", "review_status", "extracted_at"}
@@ -121,7 +126,7 @@ def review_required(record):
             or bool(person_field and not record.get(person_field)))
 
 
-def validate(data, source_config=None, check_seals=True):
+def validate(data, source_config=None, check_seals=True, floors=None):
     errors = []
 
     def require(condition, message):
@@ -130,7 +135,7 @@ def validate(data, source_config=None, check_seals=True):
 
     require(data.get("schema_version") == VERSION, "schema_version must be 0.3")
     require(data.get("document_type") == "meeting_record", "document_type must be meeting_record")
-    require(data.get("profile") in {"generic", "management"}, "profile must be generic or management")
+    require(data.get("profile") == "generic", "profile must be generic")
     for key in ("workstream", "operator", "extracted_at", "audience"):
         require(nonempty(data.get(key)), f"Missing document {key}")
     require(timestamp(data.get("extracted_at")), "Document extracted_at must have a time zone")
@@ -143,12 +148,8 @@ def validate(data, source_config=None, check_seals=True):
     for key in ("source_meeting_id", "title", "participant_quote"):
         require(nonempty(meeting.get(key)), f"Missing meeting {key}")
     require(iso_date(meeting.get("date")), "Meeting date must be YYYY-MM-DD")
-    permitted = {"internal_standup", "corporate_meeting"} if data.get("profile") == "management" else MEETINGS
-    require(meeting.get("meeting_type") in permitted, "Invalid meeting_type for profile")
-    if data.get("profile") == "management":
-        require(data.get("audience") == "management", "Local audience must be management")
-    else:
-        require(data.get("audience") in {"internal", "account", "sales", "leadership", "allowlist"}, "Invalid generic audience")
+    require(meeting.get("meeting_type") in MEETINGS, "Invalid meeting_type")
+    require(data.get("audience") in AUDIENCES, "Invalid audience")
     participants = meeting.get("participants", [])
     require(isinstance(participants, list) and bool(participants), "Explicit participant list required")
     roster = set()
@@ -203,9 +204,9 @@ def validate(data, source_config=None, check_seals=True):
         require(record.get("audience") == data.get("audience"), prefix + "Mixed audiences require separate authorized projections")
         require(record.get("confidence") in {"high", "medium", "low"}, prefix + "Invalid confidence")
         require(record.get("review_status") in {"needs_review", "reviewed", "auto_accepted"}, prefix + "Invalid review_status")
-        if record.get("sensitivity") == "restricted" and data.get("profile") == "generic":
+        if record.get("sensitivity") == "restricted":
             require(record.get("audience") in {"leadership", "allowlist"}, prefix + "Restricted content cannot use a broad audience")
-        if record.get("sensitivity") == "confidential" and data.get("profile") == "generic":
+        if record.get("sensitivity") == "confidential":
             require(record.get("audience") in {"account", "sales", "leadership", "allowlist"}, prefix + "Confidential content cannot use internal audience")
         require(nonempty(record.get("source_quote")), prefix + "Verbatim source quote required")
         require(timestamp(record.get("extracted_at")), prefix + "Invalid extracted_at")
@@ -305,10 +306,18 @@ def validate(data, source_config=None, check_seals=True):
     if data.get("publication_status") == "published":
         require(storage.get("permissions_verified") is True, "Publication requires verified storage permissions")
         require(all(r.get("review_status") != "needs_review" for r in records if isinstance(r, dict)), "Cannot publish pending review records")
-    if data.get("profile") == "generic":
-        floor = {"account_meeting": 1, "sales_meeting": 1, "corporate_meeting": 2}.get(meeting.get("meeting_type"), 0)
-        floor = max(floor, TIERS.get(data.get("workstream_floor", "standard"), 2))
-        require(all(TIERS.get(r.get("sensitivity"), -1) >= floor for r in records if isinstance(r, dict)), "Record below meeting/workstream floor")
+    # Effective floor = higher of the meeting-type floor and the workstream floor (governance.md).
+    declared = TIERS.get(data.get("workstream_floor"), None)
+    require(declared is not None, "workstream_floor must be standard, confidential or restricted")
+    if floors is not None:
+        configured = TIERS.get(floors.get(data.get("workstream")), None)
+        require(configured is not None, "Workstream has no configured floor; add it to the floors config")
+        require(declared is not None and configured is not None and declared >= configured,
+                "Declared workstream_floor is below the configured floor for this workstream")
+        declared = max(declared if declared is not None else 0, configured if configured is not None else 0)
+    floor = max({"account_meeting": 1, "sales_meeting": 1, "corporate_meeting": 2}.get(meeting.get("meeting_type"), 0),
+                declared if declared is not None else 2)
+    require(all(TIERS.get(r.get("sensitivity"), -1) >= floor for r in records if isinstance(r, dict)), "Record below meeting/workstream floor")
     return errors
 
 
@@ -432,8 +441,9 @@ def atomic_write(path, text):
 
 
 def eligible(data, audience):
-    """Exact audience matching; no implicit broadening of named/legacy audiences."""
-    return [{k: deepcopy(v) for k, v in r.items() if k != "history"} for r in data["records"] if r["audience"] == audience
+    """Records the given reader audience may read, per the governance reader hierarchy."""
+    readable = READS.get(audience, set())
+    return [{k: deepcopy(v) for k, v in r.items() if k != "history"} for r in data["records"] if r["audience"] in readable
             and (r["review_status"] == "reviewed" or
                  (r["review_status"] == "auto_accepted" and not review_required(r)))]
 
@@ -443,19 +453,26 @@ def main():
     parser.add_argument("command", choices=("write", "update", "render", "validate", "eligible"))
     parser.add_argument("path", type=Path)
     parser.add_argument("--source-config", type=Path, help="Verify source hashes, IDs and exact quotes with the file reader")
-    parser.add_argument("--audience", help="Required for eligible; exact audience match")
+    parser.add_argument("--audience", help="Required for eligible; reader audience (hierarchy per governance.md)")
+    parser.add_argument("--workstream-floors", type=Path,
+                        help="JSON map of workstream -> minimum sensitivity; keep it in the impl config, not this repo")
     parser.add_argument("--workstream", help="Optional exact workstream filter for eligible")
     parser.add_argument("--from-date", help="Optional inclusive meeting-date filter for eligible")
     parser.add_argument("--to-date", help="Optional inclusive meeting-date filter for eligible")
     args = parser.parse_args()
     try:
+        floors = None
+        if args.workstream_floors:
+            floors = json.loads(args.workstream_floors.read_text(encoding="utf-8-sig"))
+            if not isinstance(floors, dict) or not all(v in TIERS for v in floors.values()):
+                raise RecordError("Workstream floors must map workstream names to standard/confidential/restricted")
         old = None
         if args.command in {"write", "update"}:
             if args.command == "write" and args.path.exists():
                 raise RecordError("Output already exists; use update to preserve history")
             if args.command == "update":
                 old, body = read_document(args.path)
-                problems = validate(old)
+                problems = validate(old, floors=floors)
                 if problems or body != render_body(old):
                     raise RecordError("Existing document is invalid or edited outside update; reconcile before updating")
             data = prepare(load_yaml(sys.stdin.read()), old)
@@ -464,7 +481,7 @@ def main():
             if args.command == "render":
                 # Detect in-place edits to sealed content and invalidate the old review.
                 data = prepare(data)
-        problems = validate(data, args.source_config)
+        problems = validate(data, args.source_config, floors=floors)
         if problems:
             raise RecordError("; ".join(problems))
         if args.command in {"validate", "eligible"} and body != render_body(data):
@@ -472,8 +489,8 @@ def main():
         if args.command in {"write", "update", "render"}:
             atomic_write(args.path, serialize(data))
         if args.command == "eligible":
-            if not args.audience:
-                raise RecordError("eligible requires --audience")
+            if args.audience not in AUDIENCES:
+                raise RecordError("eligible requires --audience: " + ", ".join(sorted(AUDIENCES)))
             for bound in (args.from_date, args.to_date):
                 if bound and not iso_date(bound):
                     raise RecordError("Period bounds must be ISO dates")

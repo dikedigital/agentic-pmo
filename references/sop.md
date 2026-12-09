@@ -2,11 +2,11 @@
 
 ## Current single-file procedure
 
-This v0.3 procedure replaces the JSON-output and per-record storage steps in the historical adapter walkthrough below. Its Granola/Drive steps are optional adapter examples; a configured local file source and local management profile take precedence.
+This v0.3 procedure replaces the JSON-output and per-record storage steps in the historical adapter walkthrough below. Its Granola/Drive steps are optional adapter examples; a configured local file source may replace Granola as the transcript reader.
 
 1. Establish authorized source, meeting type, workstream, explicit participant roster, operator, audience and destination. Read through the configured transcript adapter; retain source ID/path/hash and exact participant-list evidence.
 2. Extract canonical actions, decisions, risks, assumptions, dependencies and status. Apply classification, confidence and review gates without invented assignments or approvals.
-3. Build the mapping in single-file-format.md and pipe it to `scripts/meeting_record.py write <approved-path>.md --source-config <config>` for a local source. The renderer writes the canonical front matter and readable tables into one file, atomically. Do not save an intermediate JSON file.
+3. Build the mapping in single-file-format.md and pipe it to `scripts/meeting_record.py write <approved-path>.md --source-config <config> --workstream-floors <floors-config>` for a local source and the client's workstream floors. The renderer writes the canonical front matter and readable tables into one file, atomically. Do not save an intermediate JSON file.
 4. Run `validate` with the same source configuration to check evidence, schema and table consistency. Unknown owners/dates remain null; the body renders TBD.
 5. Independently review flagged records. Record actual reviewer/time/approval evidence and the matching content fingerprint. Pipe the revised mapping to `update` on the same file, preserving history. Do not claim review from a draft label.
 6. Reconcile user table edits into the canonical mapping before regenerating. Never overwrite one representation independently of the other. Changes invalidate prior approval.

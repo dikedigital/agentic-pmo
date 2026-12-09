@@ -28,7 +28,7 @@ meeting:
   participant_quote: "Participants: Alex Morgan"
 sources:
   - source_meeting_id: file-returned-by-reader
-    path: "/approved/source/demo.txt"
+    path: "demo.txt"  # source-relative; never an absolute local path
     sha256: "<actual source SHA-256 from reader>"
 summary:
   text: Alex will validate the rollout.
@@ -44,7 +44,7 @@ storage:
 ```
 
 This is a field guide, not a valid completed record. See the runnable synthetic example.
-Use `profile: management`, audience `management`, and only internal_standup/corporate_meeting for the configured local profile.
+`profile` must be `generic`. `workstream_floor` is required; pass `--workstream-floors <json>` (kept in the implementation config, outside this repo) so the validator enforces the client's real floor instead of trusting the declared value.
 Quote ISO dates/timestamps. YAML must contain JSON-compatible values, unique string keys, and no anchors,
 aliases, executable tags, or implicit timestamps. The parser uses a safe loader.
 
@@ -112,9 +112,10 @@ Human review of confidential/restricted content and the existing provider/operat
 
 Meeting notes are complete draft source artifacts, not audience-filtered published status reports.
 Do not hide sensitive front matter behind a broad-audience body.
-The optional pmo-status step reads the structured data through `eligible`, matches audiences exactly,
+The optional pmo-status step reads the structured data through `eligible`, applies the governance reader hierarchy
+(leadership and allowlist read every tier, a function reader reads its tier plus internal, internal reads internal only),
 excludes pending/ineligible records, and omits old history from its output. It returns records only
-in memory/stdout. It never guesses legacy audience mappings or grants allowlist access.
+in memory/stdout. It never guesses legacy audience mappings.
 Apply period/workstream filtering and replace names with stated roles for eligible restricted narrative.
 A separately requested report has its own audit footer and approved destination; it is not automatically
 generated for every transcript.

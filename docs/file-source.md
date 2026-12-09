@@ -1,15 +1,15 @@
 # File-based transcript source
 
-The local instance can read `.md`, `.markdown`, `.txt` and `.docx` transcripts
+A file-based instance can read `.md`, `.markdown`, `.txt` and `.docx` transcripts
 from a directory instead of Granola. Local paths, mapped drives and UNC shares
-use the same reader, with the Windows account's existing file permissions.
+use the same reader, with the operating-system account's existing file permissions.
 The reader never edits source files and does not connect to an MCP server.
 
 ## Source configuration
 
 Keep the local configuration outside the source checkout and installed skills.
-For this workspace, `pmo-source.local.json` lives at the workspace root beside
-`Transcripts/` and the nested `agentic-pmo/` checkout:
+A config such as `pmo-source.local.json` lives outside this checkout (it is
+git-ignored by the `*.local.json` rule):
 
 ```json
 {
@@ -27,11 +27,11 @@ errors are reported rather than treated as an empty folder.
 
 ## List and read
 
-Run the helper with Python 3. On Windows with the Python launcher:
+Run the helper with Python 3:
 
-```powershell
-py -3 scripts\file_source.py --config '..\pmo-source.local.json' list
-py -3 scripts\file_source.py --config '..\pmo-source.local.json' read 'Meeting.docx'
+```bash
+python scripts/file_source.py --config ../pmo-source.local.json list
+python scripts/file_source.py --config ../pmo-source.local.json read Meeting.docx
 ```
 
 Use the bundled Python executable when the launcher is unavailable. Pass
@@ -54,19 +54,3 @@ headers, footers, footnotes and endnotes. Inserted text is included; deleted
 tracked text is excluded. Formatting, images, comments and OCR are not included.
 An image-only or encrypted document produces an error. File size and extracted
 Word XML are limited to 32 MiB. Source quotes should match the returned text.
-
-## Enable for a local Codex instance
-
-From the repository root, install the file-source variant to the workspace's
-skills directory, supplying the external configuration file:
-
-```powershell
-py -3 scripts\configure_codex.py --dest '..\.agents\skills' --source-config '..\pmo-source.local.json'
-py -3 scripts\configure_codex.py --dest '..\.agents\skills' --source-config '..\pmo-source.local.json' --check
-```
-
-The variant bundles this reader and guide into each local skill. It replaces
-Granola acquisition instructions for this instance. The repository's generic
-Codex copies and original Claude content remain unchanged. PM review,
-sensitivity and audience rules still apply; source file permissions do not
-configure publication destinations.

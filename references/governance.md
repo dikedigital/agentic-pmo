@@ -9,7 +9,7 @@ Policy for the governed AI-assisted PM workflow. This document holds the rules; 
 - Preserve the original envelope, quotes and review gates. Add assumptions with validation status and explicit inference flags. Inferred assumptions require low confidence and review; never present them as participant statements.
 - Changes preserve record IDs and evidence/history; changed material invalidates approval and returns the artifact to draft. Independent human approvals must match the material fingerprint and include real approval evidence.
 - A meeting file is a complete source artifact. Audience-scoped status reports are separately requested projections of eligible records, never an automatic second output.
-- Local approved profiles override only the documented meeting-type/floor/audience/roster settings. All other governance continues to apply.
+- Meeting-type floors, workstream floors, the reader hierarchy and the separation-of-duties rules are unchanged from v0.2. Per-client workstream floors live in the implementation config and are enforced with `--workstream-floors`.
 
 ## What changed in v0.2
 

@@ -126,7 +126,7 @@ class MeetingRecordTests(unittest.TestCase):
         self.assertEqual(response["audit"]["included_count"], 5)
         self.assertEqual(response["audit"]["withheld_count"], 1)
         self.assertTrue(all("history" not in r for r in response["records"]))
-        self.assertEqual(json.loads(self.cli("eligible", None, "--audience", "management").stdout)["records"], [])
+        self.assertNotEqual(self.cli("eligible", None, "--audience", "management").returncode, 0)
         self.assertEqual(json.loads(self.cli("eligible", None, "--audience", "internal", "--from-date", "2026-02-01").stdout)["records"], [])
 
     def test_restricted_storage_review_and_publication_gates(self):
@@ -190,17 +190,44 @@ class MeetingRecordTests(unittest.TestCase):
         self.assertIn("A &#124; B<br>&lt;script&gt;", body)
         self.assertNotIn("<script>", body)
 
-    def test_local_profile_and_workstream_filter(self):
-        data = deepcopy(self.data)
-        data.update(profile="management", audience="management")
-        data["storage"]["audience"] = "management"
-        for record in data["records"]:
-            record["audience"] = "management"
-        self.assertEqual(self.cli("write", data).returncode, 0)
-        selected = self.cli("eligible", None, "--audience", "management", "--workstream", "other")
+    def test_workstream_filter_and_unknown_profile_rejected(self):
+        self.assertEqual(self.cli("write", self.data).returncode, 0)
+        selected = self.cli("eligible", None, "--audience", "internal", "--workstream", "other")
         self.assertEqual(json.loads(selected.stdout)["records"], [])
+        data = deepcopy(self.data)
+        data["profile"] = "management"
+        self.assertTrue(any("profile" in e for e in mr.validate(mr.prepare(data))))
+        data = deepcopy(self.data)
         data["meeting"]["meeting_type"] = "working_session"
         self.assertTrue(mr.validate(mr.prepare(data)))
+
+    def test_reader_hierarchy_matches_governance(self):
+        data = deepcopy(self.data)
+        self.assertEqual(len(mr.eligible(data, "internal")), 6)
+        self.assertEqual(len(mr.eligible(data, "leadership")), 6)
+        self.assertEqual(len(mr.eligible(data, "allowlist")), 6)
+        self.assertEqual(len(mr.eligible(data, "account")), 6)
+        self.assertEqual(mr.eligible(data, "management"), [])
+        data["records"][0].update(audience="account")
+        data["records"][1].update(audience="sales")
+        self.assertEqual(len(mr.eligible(data, "internal")), 4)
+        self.assertEqual(len(mr.eligible(data, "account")), 5)
+        self.assertEqual(len(mr.eligible(data, "sales")), 5)
+        self.assertEqual(len(mr.eligible(data, "leadership")), 6)
+
+    def test_workstream_floor_is_enforced_from_config_not_self_declared(self):
+        data = deepcopy(self.data)
+        data["workstream"] = "executive"
+        self.assertEqual(mr.validate(mr.prepare(data)), [])  # self-declared floor alone passes
+        errors = mr.validate(mr.prepare(data), floors={"executive": "restricted"})
+        self.assertTrue(any("below the configured floor" in e for e in errors))
+        self.assertTrue(any("no configured floor" in e for e in
+                            mr.validate(mr.prepare(data), floors={"other": "standard"})))
+        data["workstream_floor"] = "bogus"
+        self.assertTrue(any("workstream_floor" in e for e in mr.validate(mr.prepare(data))))
+
+    def test_source_paths_are_relative(self):
+        self.assertFalse(Path(self.data["sources"][0]["path"]).is_absolute())
 
     def test_inferred_assumption_cannot_be_high_confidence(self):
         data = deepcopy(self.data)

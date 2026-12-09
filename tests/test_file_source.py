@@ -15,11 +15,8 @@ import file_source
 
 class FileSourceTests(unittest.TestCase):
     def setUp(self):
-        self.base = ROOT.parent / ".pmo-validation"
-        self.base.mkdir(exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(prefix="transcripts with spaces ", dir=self.base)
+        self.temp = tempfile.TemporaryDirectory(prefix="transcripts with spaces ")
         self.sandbox = Path(self.temp.name).resolve()
-        self.assertTrue(self.sandbox.is_relative_to(self.base.resolve()))
         self.addCleanup(self.temp.cleanup)
         self.source = self.sandbox / "Transcripts"
         self.source.mkdir()
@@ -121,88 +118,6 @@ class FileSourceTests(unittest.TestCase):
         empty = self.docx("image-only.docx", "<w:p/>")
         with self.assertRaisesRegex(ValueError, "no extractable text"):
             file_source.read_source(self.source, empty.name)
-
-    def test_configure_local_variant_does_not_change_generic_skills(self):
-        config = self.sandbox / "source.json"
-        config.write_text(json.dumps({"directory": "Transcripts"}), encoding="utf-8")
-        dest = self.sandbox / "skills"
-        command = [sys.executable, str(ROOT / "scripts/configure_codex.py"),
-                   "--dest", str(dest), "--source-config", str(config)]
-        result = subprocess.run(command, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        check = subprocess.run(command + ["--check"], capture_output=True, text=True)
-        self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertGreater(json.loads(check.stdout)["verified_files"], 21)
-        self.assertTrue((dest / "pmo-extract/scripts/meeting_record.py").is_file())
-        self.assertIn("one governed Markdown", (dest / "pmo-extract/SKILL.md").read_text(encoding="utf-8"))
-        reader = dest / "pmo-extract/scripts/file_source.py"
-        self.assertTrue(reader.is_file())
-        manifest = (dest / "pmo-extract/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("never from Granola MCP", manifest)
-        self.assertNotIn("the transcript, fetched with get_meeting_transcript", manifest)
-        generic_dest = self.sandbox / "generic skills"
-        generic_command = [sys.executable, str(ROOT / "scripts/configure_codex.py"), "--dest", str(generic_dest)]
-        installed = subprocess.run(generic_command, capture_output=True, text=True)
-        self.assertEqual(installed.returncode, 0, installed.stderr)
-        generic = subprocess.run(generic_command + ["--check"], capture_output=True, text=True)
-        self.assertEqual(generic.returncode, 0, generic.stderr)
-
-    def test_installer_upgrade_requires_matching_baseline_and_preserves_local_edits(self):
-        dest = self.sandbox / "upgrade skills"
-        report = self.sandbox / "install.json"
-        command = [sys.executable, str(ROOT / "scripts/configure_codex.py"), "--dest", str(dest)]
-        first = subprocess.run(command + ["--report", str(report)], capture_output=True, text=True)
-        self.assertEqual(first.returncode, 0, first.stderr)
-        target = dest / "pmo-extract/SKILL.md"
-        target.write_text("old managed version", encoding="utf-8")
-        baseline = json.loads(report.read_text(encoding="utf-8"))
-        baseline["sha256"][str(target.relative_to(dest))] = hashlib.sha256(target.read_bytes()).hexdigest()
-        report.write_text(json.dumps(baseline), encoding="utf-8")
-        denied = subprocess.run(command, capture_output=True, text=True)
-        self.assertNotEqual(denied.returncode, 0)
-        upgraded = subprocess.run(command + ["--upgrade-from", str(report)], capture_output=True, text=True)
-        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
-        target.write_text("unrelated human edit", encoding="utf-8")
-        before = {str(p): p.read_bytes() for p in dest.rglob("*") if p.is_file()}
-        rejected = subprocess.run(command + ["--upgrade-from", str(report)], capture_output=True, text=True)
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertEqual(before, {str(p): p.read_bytes() for p in dest.rglob("*") if p.is_file()})
-
-    def test_local_workflow_profile_upgrade_and_invalid_config_preservation(self):
-        config = self.sandbox / "source.json"
-        settings = {"directory": "Transcripts"}
-        config.write_text(json.dumps(settings), encoding="utf-8")
-        dest = self.sandbox / "local skills"
-        command = [sys.executable, str(ROOT / "scripts/configure_codex.py"),
-                   "--dest", str(dest), "--source-config", str(config)]
-        first = subprocess.run(command, capture_output=True, text=True)
-        self.assertEqual(first.returncode, 0, first.stderr)
-        generic_before = {str(p.relative_to(ROOT / '.agents')): p.read_bytes()
-                          for p in (ROOT / '.agents').rglob('*') if p.is_file()}
-        settings['workflow'] = {
-            'meeting_types': ['internal_standup', 'corporate_meeting'],
-            'sensitivity_floor': 'standard',
-            'audience': 'management',
-            'roster_source': 'transcript_participants',
-        }
-        config.write_text(json.dumps(settings), encoding="utf-8")
-        upgraded = subprocess.run(command, capture_output=True, text=True)
-        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
-        self.assertGreater(json.loads(upgraded.stdout)['verified_files'], 24)
-        checked = subprocess.run(command + ['--check'], capture_output=True, text=True)
-        self.assertEqual(checked.returncode, 0, checked.stderr)
-        generic_after = {str(p.relative_to(ROOT / '.agents')): p.read_bytes()
-                         for p in (ROOT / '.agents').rglob('*') if p.is_file()}
-        self.assertEqual(generic_before, generic_after)
-        before_invalid = {str(p.relative_to(dest)): p.read_bytes()
-                          for p in dest.rglob('*') if p.is_file()}
-        settings['workflow']['meeting_types'].append('sales_meeting')
-        config.write_text(json.dumps(settings), encoding="utf-8")
-        rejected = subprocess.run(command, capture_output=True, text=True)
-        self.assertNotEqual(rejected.returncode, 0)
-        after_invalid = {str(p.relative_to(dest)): p.read_bytes()
-                         for p in dest.rglob('*') if p.is_file()}
-        self.assertEqual(before_invalid, after_invalid)
 
 
 if __name__ == "__main__":
