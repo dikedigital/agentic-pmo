@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- `eligible` returns an `attention` block: blocked, overdue, stale, pending-validation and open-dependency items with `age_days`, computed deterministically from meeting dates (`--as-of`, `--stale-days`, default 14). It uses only records the audience may read.
+- `pmo-status` gains Needs attention, Inputs needed and Focus sections built from that block, and stops after one line when no records are eligible.
+- Idea adapted from an external PM toolkit's staleness checks; implemented here as tested code, not prompt text.
+- Known limits: aging is per meeting file (no cross-file deduplication yet); risks have no resolution field.
+
 ## 0.3.1
 
 Repairs governance regressions introduced by the v0.3.0 merge. The v0.3.0 engine is kept.

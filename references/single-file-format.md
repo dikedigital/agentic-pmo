@@ -117,6 +117,16 @@ The optional pmo-status step reads the structured data through `eligible`, appli
 excludes pending/ineligible records, and omits old history from its output. It returns records only
 in memory/stdout. It never guesses legacy audience mappings.
 Apply period/workstream filtering and replace names with stated roles for eligible restricted narrative.
+
+`eligible` also returns an `attention` block (`--as-of` defaults to today in UTC; `--stale-days` defaults to 14).
+Meetings dated after `--as-of` are excluded. Each item has `record_id`, `record_type`, `age_days` (days from
+the meeting date to `--as-of`) and `reasons`: `blocked` (action), `overdue` (open action past `due_date`, or pending
+assumption past `validation_date`), `pending_validation` (assumption), `open_dependency` (dependency) and `stale`
+(open item older than `--stale-days`). Decisions and status records are point-in-time and never aged. Done actions,
+validated or rejected assumptions and resolved dependencies are not flagged. Risks have no resolution field, so a
+risk stays open, and can go stale, until a later reviewed record supersedes it. The block is computed only from
+records the audience may read, so it cannot hint at withheld content. Aging is per meeting file; combining
+several meetings, and deduplicating the same work item across them, is still the report author's job.
 A separately requested report has its own audit footer and approved destination; it is not automatically
 generated for every transcript.
 
