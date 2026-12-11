@@ -6,6 +6,25 @@ Pack version: portal 0.2, built on framework 0.3.3.
 
 Two modes in one agent. **Manual mode** works anywhere. **Code mode** switches on by itself when the agent has a code tool (GPT or Gemini Code Interpreter) and the two PMO scripts are uploaded. It restores seals, the validator and script-checked quotes. If the sandbox can't run the scripts, the agent says so and stays in manual mode.
 
+## Install as a skill (use this if your portal takes skills)
+
+One zip holds the instructions, the knowledge files and the scripts, so there is nothing to paste or rename.
+
+```bash
+python3 scripts/build_portal_skill.py
+```
+
+The zip is written to `portal/local/dist/agentic-pmo.zip`. Do not upload a zip of the GitHub repository: it holds private folders and desktop-only skills that the portal can't use.
+
+1. Attach `agentic-pmo.zip` in a chat, or add it where the portal installs skills (for example a Skills page or a room's Shared panel). Ask the portal to install it.
+2. Ask it to list the files in the installed skill. Expect `SKILL.md`, seven files under `references/`, two under `scripts/` and one under `assets/`.
+3. Fill in a copy of `templates/client-config.template.md`. Attach it in the chat when asked. Or bundle it into the zip with `python3 scripts/build_portal_skill.py --config <path to your filled copy>`.
+4. Run the checks in "Check it works" below.
+
+A zip built with `--config` holds client names. Install it only where the named operators can reach it, and never publish it to a shared marketplace.
+
+If the portal takes no skills, set up an agent by hand as below.
+
 ## What changes without code (manual mode)
 
 The full framework leans on scripts for four things. Without a code tool the agent cannot run them, so these controls move to people or become a careful read by the model. In code mode the first four rows below are restored.

@@ -31,3 +31,5 @@ _incoming/
 
 # portal agent: filled client config holds client names, never commit
 portal/local/
+# a client config saved beside the knowledge files for upload must never be committed
+portal/knowledge/07-*

@@ -15,11 +15,13 @@ import re
 import sys
 import tempfile
 import unittest
+import zipfile
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+import build_portal_skill as skill  # noqa: E402
 import file_source  # noqa: E402
 import meeting_record as mr  # noqa: E402
 
@@ -68,7 +70,8 @@ class PackShapeTests(unittest.TestCase):
         self.assertLessEqual(len(read(INSTRUCTIONS)), INSTRUCTION_LIMIT)
 
     def test_expected_files_exist_and_instructions_name_each_knowledge_file(self):
-        names = sorted(p.name for p in KNOWLEDGE.glob("*.md"))
+        # A client config saved here for upload is git-ignored and is not part of the pack.
+        names = sorted(p.name for p in KNOWLEDGE.glob("*.md") if not p.name.startswith("07"))
         # 07 is the client config the operator writes, so it is a template, not a knowledge file here.
         self.assertEqual([n[:2] for n in names], ["01", "02", "03", "04", "05", "06", "08"])
         instructions = read(INSTRUCTIONS)
@@ -78,7 +81,7 @@ class PackShapeTests(unittest.TestCase):
         self.assertTrue((PORTAL / "templates" / "client-config.template.md").is_file())
 
     def test_manual_mode_files_never_tell_the_model_to_run_code(self):
-        manual = [INSTRUCTIONS, *(p for p in KNOWLEDGE.glob("*.md") if not p.name.startswith("08"))]
+        manual = [INSTRUCTIONS, *(p for p in KNOWLEDGE.glob("*.md") if p.name[:2] not in {"07", "08"})]
         for path in manual:
             text = read(path)
             with self.subTest(file=path.name):
@@ -357,6 +360,68 @@ class CodeModeTests(unittest.TestCase):
                      "--workstream", "--from-date", "--to-date"):
             self.assertIn(flag, self.text)
             self.assertIn(flag, read(ROOT / "scripts" / "meeting_record.py"))
+
+
+class SkillZipTests(unittest.TestCase):
+    """The installable zip: self-contained, no private folders, no client data unless asked."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def build(self, **kwargs):
+        path = skill.build(self.dir / "agentic-pmo.zip", **kwargs)
+        with zipfile.ZipFile(path) as archive:
+            archive.extractall(self.dir / "out")
+            return sorted(archive.namelist())
+
+    def test_zip_holds_exactly_the_pack_and_nothing_else(self):
+        references = [f"references/{p.name}" for p in KNOWLEDGE.glob("*.md") if not p.name.startswith("07")]
+        expected = ["SKILL.md", "assets/client-config.template.md", "scripts/file_source.py",
+                    "scripts/meeting_record.py", *references]
+        self.assertEqual(self.build(), sorted(f"agentic-pmo/{name}" for name in expected))
+
+    def test_skill_frontmatter_is_valid(self):
+        self.build()
+        text = read(self.dir / "out" / "agentic-pmo" / "SKILL.md")
+        meta = yaml.safe_load(text.split("---\n")[1])
+        self.assertEqual(meta["name"], "agentic-pmo")
+        self.assertTrue(0 < len(meta["description"]) <= 1024)
+        self.assertIn(read(INSTRUCTIONS), text)
+
+    def test_every_knowledge_file_the_skill_names_is_inside_it(self):
+        self.build()
+        root = self.dir / "out" / "agentic-pmo"
+        for name in set(re.findall(r"\b(0[1-68]-[a-z-]+)", read(root / "SKILL.md"))):
+            with self.subTest(name=name):
+                self.assertTrue((root / "references" / f"{name}.md").is_file())
+
+    def test_bundled_scripts_run_the_code_mode_setup_from_the_unzipped_skill(self):
+        self.build()
+        helpers = fenced(read(self.dir / "out" / "agentic-pmo" / "references" / "08-code-tools.md"), "python")[0]
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.dir)
+        ns = {}
+        exec(compile(helpers, "08-code-tools.md", "exec"), ns)
+        self.assertEqual(ns["setup"](search=(str(self.dir / "out" / "agentic-pmo" / "scripts"),)), "ok")
+
+    def test_client_config_is_left_out_unless_asked_for(self):
+        names = self.build()
+        self.assertNotIn("agentic-pmo/references/07-client-config.md", names)
+        self.assertIn("not bundled", read(self.dir / "out" / "agentic-pmo" / "SKILL.md"))
+
+    def test_a_filled_client_config_is_bundled_when_asked_for(self):
+        config = self.dir / "07-client-config.md"
+        config.write_text("# 07\n\nConfig status: FILLED, 2026-01-05, owner Test\n", encoding="utf-8")
+        names = self.build(config=config)
+        self.assertIn("agentic-pmo/references/07-client-config.md", names)
+        self.assertNotIn("not bundled", read(self.dir / "out" / "agentic-pmo" / "SKILL.md"))
+
+    def test_an_unfilled_template_is_refused_as_a_config(self):
+        with self.assertRaises(ValueError):
+            skill.build(self.dir / "x.zip", config=PORTAL / "templates" / "client-config.template.md")
+        self.assertFalse((self.dir / "x.zip").exists())
 
 
 if __name__ == "__main__":

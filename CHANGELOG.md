@@ -4,7 +4,8 @@
 
 - Add `portal/`: an upload pack for chat portals where an agent holds instructions and files. `agent-instructions.md` (7.6k characters) plus knowledge files and a client-config template. Same schema, floors, review gates and audience-scoped status. Manual mode works without code (no seals; the model labels and people store, review and enforce). Code mode (`08-code-tools.md`) switches on when the agent has a Code Interpreter tool and the two scripts are uploaded: it restores seals, validation, script-checked quotes, enforced workstream floors and script-computed aging and risk scores, and falls back to manual mode if the sandbox cannot run them. See `portal/README.md` for the limits of each mode.
 - `tests/test_portal_pack.py` pins the pack to the engine: enums, floors, review triggers, escalation signals, reader hierarchy and risk score scales, and checks the worked example with the engine's own validator, renderer, aging and risk-priority code. It also runs the code-mode helper block against the real scripts.
-- `.gitignore` excludes `portal/local/` (the filled client config holds client names).
+- `scripts/build_portal_skill.py` packages the pack as an installable skill zip (instructions, knowledge files and scripts) for portals that take skills. The client config is bundled only with `--config`.
+- `.gitignore` excludes `portal/local/` and `portal/knowledge/07-*` (a filled client config holds client names).
 
 ## 0.3.3
 
